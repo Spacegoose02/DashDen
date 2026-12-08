@@ -43,6 +43,7 @@ New behaviour goes in **new files**. An upstream file only gets a short hook tha
 | Bento pages, `tile` sizes (or a `bento-s`/`-w`/`-t`/`-l` css-class), `width: full` and the Wide view button | `page-bento.go`, `static/js/bento.js`, `static/css/bento.css` | `configuration.md` |
 | Tidier monitor rows: icon tiles with a letter when the icon is missing or broken, a small dot when up, tinted rows when down; Show more arrow drawn in CSS | `monitor-look.go`, `static/css/dashden-monitor.css`, `static/css/dashden.css` | |
 | Reddit widget reads through a self-hosted Redlib (`redlib-url`) since Reddit ended RSS | `widget-reddit-redlib.go` | `configuration.md` |
+| Security hardening: editor is admin-only once the household has an admin, Docker controller `action-groups` and opt-in `allow-remove`, remote templates can't read `DASHDEN_*` variables, unverified OIDC emails don't pick a profile, rate-limited recovery page, image and search proxies check the address they connect to | `security_fixes_test.go` covers it; code in `config-editor.go`, `widget-docker-controller.go`, `config.go`, `auth_oidc.go`, `settings-recovery.go`, `widget-utils.go` | `configuration.md` |
 | Docker image, Unraid template and compose, upstream watch | `.github/workflows/upstream-watch.yml`, `docker-compose.dashden.yml`, `unraid/` | `README.md` |
 
 Every Go file above has a `_test.go` next to it.
@@ -54,7 +55,7 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | File | What DashDen changed | If upstream changes it |
 | ---- | -------------------- | ---------------------- |
 | `config.go` | `user.credential` (kept for username changes); `auth.proxy`, `theme.seasonal`, `theme.builtin-themes` and `household` fields; proxy auth counts as a sign-in method; calls `validateProxyAuthConfig` and `validateHousehold`; `recursiveParseYAMLIncludes` calls `parseYAMLIncludesWithArgs`, a line-by-line version that reads `with:` blocks; page `layout` and `bento-columns` fields, `width: full` and the `validatePageLayout` call | Keep the three fields and the two validate calls; port upstream include changes into `parseYAMLIncludesWithArgs` and mirror them in `recursiveConfigLineMap` |
-| `config-editor.go` | `widgetSlot` gains `shared`/`sharedCount`; includes with `with:` become shared slots; edit, remove and move call `checkSharedSlot` | Re-apply the four hooks |
+| `config-editor.go` | `UserAllowedToEdit` returns `user.IsAdmin()` once the household has an admin; `widgetSlot` gains `shared`/`sharedCount`; includes with `with:` become shared slots; edit, remove and move call `checkSharedSlot` | Re-apply the four hooks |
 | `cli.go` | `check` and `config:check` run the config check | Small |
 | `auth.go` | `authenticatedUser` gains `Name`, `Email`, `IsProxy`, `member` and `DisplayName()`; `getAuthenticatedUser` wraps the result in `withHousehold` and tries the proxy headers | The upstream function body becomes `getSignedInUser`; re-apply the wrapper |
 | `dynacat.go` | Settings, people, apps and themes routes; `user.credential` set next to `usernameHash`; `widgetAccessByID` filled by `registerWidget`; `userPrefs`, `noticeStorage`, `todoPerPerson`; per-person keys in `authorizeTodoRequest`; seasonal and profile theme in `populateTemplateRequestData` | The biggest risk. Re-apply route blocks and fields by hand; run `go test ./...` |

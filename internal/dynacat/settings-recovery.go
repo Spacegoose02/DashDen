@@ -98,6 +98,13 @@ func (a *application) handleRecoveryPage(w http.ResponseWriter, r *http.Request)
 	if r.Method == http.MethodPost {
 		// Slow down guessing; the code is long, this just makes it pointless.
 		time.Sleep(500 * time.Millisecond)
+		// DashDen: and share the sign-in page's limit of tries per address.
+		ip := a.addressOfRequest(r)
+		if limited, retryAfter := a.checkAuthRateLimit(ip); limited {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			http.Error(w, "Too many tries. Wait a few minutes and try again.", http.StatusTooManyRequests)
+			return
+		}
 		r.ParseForm()
 		given := strings.TrimSpace(r.PostForm.Get("code"))
 		if subtle.ConstantTimeCompare([]byte(given), []byte(code)) == 1 {
@@ -108,9 +115,10 @@ func (a *application) handleRecoveryPage(w http.ResponseWriter, r *http.Request)
 				Path:     a.Config.Server.BaseURL + "/",
 				MaxAge:   int(recoveryLifetime.Seconds()),
 				HttpOnly: true,
-				Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+				Secure:   a.isRequestHTTPS(r),
 				SameSite: http.SameSiteStrictMode,
 			})
+			a.clearAuthRateLimit(ip)
 			slog.Warn("Settings opened with the recovery code", "from", remoteAddrWithoutPort(r))
 			http.Redirect(w, r, a.Config.Server.BaseURL+"/settings", http.StatusSeeOther)
 			return

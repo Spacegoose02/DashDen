@@ -23,10 +23,8 @@ func (a *application) CanUseSettings(user *authenticatedUser) bool {
 		return false
 	}
 
-	for _, m := range a.Config.Household.Members {
-		if m.Role == householdRoleAdmin {
-			return user.IsAdmin()
-		}
+	if a.hasHouseholdAdmin() {
+		return user.IsAdmin()
 	}
 
 	return a.UserAllowedToEdit(user) && a.Config.Server.AllowEditing

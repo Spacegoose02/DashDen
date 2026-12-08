@@ -385,7 +385,7 @@ type settingsServer struct {
 
 func (a *application) hasHouseholdAdmin() bool {
 	for _, m := range a.Config.Household.Members {
-		if m.Role == householdRoleAdmin {
+		if m != nil && m.Role == householdRoleAdmin {
 			return true
 		}
 	}

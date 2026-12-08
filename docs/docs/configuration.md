@@ -350,7 +350,7 @@ server:
 > This only controls the web UI editor. Editing the config file directly, or through `$include`d files, always works regardless of this setting.
 
 #### `editing-users`, `editing-groups`
-Restrict who is allowed to use the web UI editor, regardless of `allow-editing`. If neither is set, any user who can already log in is allowed to edit. To limit a specific user to only certain pages, use `restrict-editing` on that user instead, see [Editing Access Control](authentication.md#editing-access-control) for details.
+Restrict who is allowed to use the web UI editor, regardless of `allow-editing`. If neither is set, any user who can already log in is allowed to edit. Once the household has a member with the `admin` role, only admins can use the editor and these two settings are ignored, since the editor can add HTML widgets and `${SECRET}` references. To limit a specific user to only certain pages, use `restrict-editing` on that user instead, see [Editing Access Control](authentication.md#editing-access-control) for details.
 
 ## Document
 If you want to insert custom HTML into the `<head>` of the document for all pages, you can do so by using the `document` property. Example:
@@ -1783,6 +1783,12 @@ When set to `true`, automatically converts container names such as `container_na
 ##### `sock-path`
 The path to the Docker socket. This can also be a `tcp://host:port` or `http://host:port` address to connect to a [remote Docker host](https://docs.docker.com/engine/daemon/remote-access/), or a proxied socket using something like [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy).
 
+##### `action-groups`
+Groups or usernames allowed to start, stop, restart and pull. When left out and the household has an admin, only admins can use the buttons; without a household admin, everyone who can see the page can.
+
+##### `allow-remove`
+Shows the buttons that remove containers and images. Off by default, since a removed container can't be started again from here.
+
 ###### `category`
 Filter to only the containers which have this category specified via the `dynacat.category` label. Useful if you want to have multiple containers widgets, each showing a different set of containers.
 
@@ -1889,6 +1895,8 @@ Preview:
 | format-container-names | boolean | no | false |
 | collapse-after | integer | no | 4 |
 | update-interval | string | no | 15s |
+| action-groups | array of strings | no | |
+| allow-remove | boolean | no | false |
 
 ##### `show`
 Controls what to display in the widget. Possible values are:

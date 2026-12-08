@@ -10,12 +10,15 @@ import (
 	"html/template"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -93,10 +96,47 @@ func checkPublicRedirect(req *http.Request, via []*http.Request) error {
 
 func newPublicOnlyHTTPClient(base *http.Client) *http.Client {
 	return &http.Client{
-		Transport:     base.Transport,
+		Transport:     publicOnlyTransport(base.Transport),
 		Timeout:       defaultClientTimeout,
 		CheckRedirect: checkPublicRedirect,
 	}
+}
+
+// publicOnlyTransport checks the address actually dialed, so a hostname can't
+// pass validatePublicFetchURL and then resolve somewhere private (DNS
+// rebinding). With an outbound proxy configured the dial goes to the proxy, so
+// only the address check before the request applies.
+func publicOnlyTransport(base http.RoundTripper) http.RoundTripper {
+	t, ok := base.(*http.Transport)
+	if !ok || outboundProxyConfigured() {
+		return base
+	}
+	t = t.Clone()
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			if isDisallowedIP(net.ParseIP(host)) {
+				return fmt.Errorf("refusing to connect to private address %s", host)
+			}
+			return nil
+		},
+	}
+	t.DialContext = dialer.DialContext
+	return t
+}
+
+func outboundProxyConfigured() bool {
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		if os.Getenv(name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 var publicOnlyHTTPClient = newPublicOnlyHTTPClient(defaultHTTPClient)

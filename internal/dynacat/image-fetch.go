@@ -39,12 +39,12 @@ var (
 		Timeout:   imageCacheFetchTimeout,
 	}
 	imageProxyHTTPClient = &http.Client{
-		Transport:     defaultHTTPClient.Transport,
+		Transport:     publicOnlyTransport(defaultHTTPClient.Transport),
 		Timeout:       imageProxyFetchTimeout,
 		CheckRedirect: checkPublicRedirect,
 	}
 	imageProxyInsecureHTTPClient = &http.Client{
-		Transport:     defaultInsecureHTTPClient.Transport,
+		Transport:     publicOnlyTransport(defaultInsecureHTTPClient.Transport),
 		Timeout:       imageProxyFetchTimeout,
 		CheckRedirect: checkPublicRedirect,
 	}
