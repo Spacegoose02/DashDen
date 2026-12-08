@@ -263,7 +263,13 @@ func (a *application) handleOIDCCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// DashDen: an address the provider says it hasn't checked could be anyone's,
+	// so it never picks the profile. Providers that don't send the claim at all
+	// (Tinyauth, for one) only hand out addresses their admin set.
 	email, _ := claims["email"].(string)
+	if verified, present := claims["email_verified"]; present && !oidcClaimTrue(verified) {
+		email = ""
+	}
 	known, create, refused := a.oidcProfileDecision(username, email)
 	if refused {
 		slog.Warn("OIDC sign-in by someone without a household profile", "username", username)
@@ -384,4 +390,15 @@ func extractGroupsClaim(claims map[string]interface{}, claimName string) []strin
 	}
 
 	return nil
+}
+
+// oidcClaimTrue reads a boolean claim, which some providers send as a string.
+func oidcClaimTrue(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		return strings.EqualFold(t, "true")
+	}
+	return false
 }

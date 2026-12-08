@@ -205,6 +205,11 @@ func (a *application) UserAllowedToEdit(user *authenticatedUser) bool {
 	if !a.EditorEnabled || (a.EditorRequiresLogin && user == nil) {
 		return false
 	}
+	// DashDen: the editor can write HTML widgets and ${SECRET} references, so
+	// once the household has an admin it is theirs alone, like Settings.
+	if a.hasHouseholdAdmin() {
+		return user.IsAdmin()
+	}
 	users := a.Config.Server.EditingUsers
 	groups := a.Config.Server.EditingGroups
 	if len(users) == 0 && len(groups) == 0 {

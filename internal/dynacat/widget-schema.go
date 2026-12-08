@@ -288,8 +288,10 @@ var fieldAnnotations = map[string]map[string]fieldAnnotation{
 		"show-missing": {Hint: "Show containers listed under \"containers\" that the engine doesn't report, e.g. stopped podman quadlets."},
 	},
 	"docker-controller": {
-		"show":      {Options: []string{"both", "containers", "images"}},
-		"sock-path": {Advanced: true, Hint: "Defaults to /var/run/docker.sock; can also be a tcp://host:port or http://host:port address."},
+		"show":          {Options: []string{"both", "containers", "images"}},
+		"sock-path":     {Advanced: true, Hint: "Defaults to /var/run/docker.sock; can also be a tcp://host:port or http://host:port address."},
+		"action-groups": {Advanced: true, Hint: "Groups or usernames who may start, stop and pull. Left empty, only household admins may once there is one."},
+		"allow-remove":  {Advanced: true, Hint: "Show the buttons that remove containers and images."},
 	},
 	"den-app": {
 		"app":            {Options: []string{"den-duty", "nighttime-ninja", "wavelength", "lootden", "dendrop"}},

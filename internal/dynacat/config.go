@@ -306,6 +306,13 @@ func expandConfigVariables(contents []byte, allowTypedVariables, markMissing boo
 		}
 		variableType := ternary(typeAsString == "", configVarTypeEnv, typeAsString)
 
+		// DashDen: a remote template must never read DashDen's own keys, such as
+		// the one that signs sessions.
+		if !allowTypedVariables && variableType == configVarTypeEnv && isDashDenInternalVariable(variableName) {
+			err = fmt.Errorf("parsing variable: %s is DashDen's own and can't be used in a remote template", variableName)
+			return nil
+		}
+
 		parsedValue, returnOriginal, localErr := parseConfigVariableOfType(variableType, variableName)
 		if localErr != nil && markMissing && variableType == configVarTypeEnv {
 			return []byte(prefix + missingVariableValue(variableName))
@@ -344,6 +351,12 @@ func expandConfigVariables(contents []byte, allowTypedVariables, markMissing boo
 	}
 
 	return replaced.Bytes(), nil
+}
+
+// isDashDenInternalVariable covers the sign-in key, the recovery code, the
+// single sign-on secret and DashDen's other settings.
+func isDashDenInternalVariable(name string) bool {
+	return strings.HasPrefix(name, "DASHDEN_") || strings.HasPrefix(name, "DYNACAT_")
 }
 
 func parseConfigVariableOfType(variableType, variableName string) (string, bool, error) {

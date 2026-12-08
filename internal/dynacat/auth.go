@@ -278,6 +278,11 @@ func (a *application) checkAuthRateLimit(ip string) (bool, int) {
 	a.authAttemptsMu.Lock()
 	defer a.authAttemptsMu.Unlock()
 
+	// The recovery page uses this too, and can be on without any sign-in.
+	if a.failedAuthAttempts == nil {
+		a.failedAuthAttempts = make(map[string]*failedAuthAttempt)
+	}
+
 	attempt, exists := a.failedAuthAttempts[ip]
 	if !exists {
 		a.failedAuthAttempts[ip] = &failedAuthAttempt{attempts: 1, first: time.Now()}

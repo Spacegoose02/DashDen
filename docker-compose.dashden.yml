@@ -11,11 +11,19 @@ services:
       - ./config:/app/config
       - ./assets:/app/assets
       - /etc/localtime:/etc/localtime:ro
-      # Uncomment for the docker containers widget
+      # Uncomment for the docker containers widget. Access to the socket is
+      # access to the whole host, so only admins should reach that widget.
       # - /var/run/docker.sock:/var/run/docker.sock:ro
-    # environment:
-    #   - PUID=99
-    #   - PGID=100
+    environment:
+      # Runs DashDen as this user instead of root. Match your config folder's owner.
+      - PUID=1000
+      - PGID=1000
+    # Only this computer can reach the port. Your reverse proxy (or Tinyauth's)
+    # is how everyone else gets in, which matters when it does the sign-in:
+    # DashDen believes its sign-in headers only from server.trusted-proxies, so
+    # set that to the proxy's own address, not your whole network. If you sign
+    # in with a DashDen password and want the LAN to reach the port directly,
+    # change this to - 8080:8080.
     ports:
-      - 8080:8080
+      - 127.0.0.1:8080:8080
     env_file: ./config/.env

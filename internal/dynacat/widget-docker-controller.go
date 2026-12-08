@@ -61,11 +61,14 @@ func (p *dockerActivePull) percent() int {
 
 type dockerControllerWidget struct {
 	widgetBase    `yaml:",inline"`
-	Frameless     bool                  `yaml:"frameless"`
-	SockPath      string                `yaml:"sock-path"`
-	Show          string                `yaml:"show"`
-	FormatNames   bool                  `yaml:"format-container-names"`
-	CollapseAfter int                   `yaml:"collapse-after"`
+	Frameless     bool   `yaml:"frameless"`
+	SockPath      string `yaml:"sock-path"`
+	Show          string `yaml:"show"`
+	FormatNames   bool   `yaml:"format-container-names"`
+	CollapseAfter int    `yaml:"collapse-after"`
+	// DashDen: who may press the buttons, and whether removing is offered.
+	ActionGroups  []string              `yaml:"action-groups"`
+	AllowRemove   bool                  `yaml:"allow-remove"`
 	Containers    []dockerCtrlContainer `yaml:"-"`
 	Images        []dockerCtrlImage     `yaml:"-"`
 	selfID        string
@@ -239,9 +242,34 @@ func (widget *dockerControllerWidget) Render() template.HTML {
 	return widget.renderTemplate(widget, dockerControllerWidgetTemplate)
 }
 
+// mayAct reports whether user may start, stop or pull. action-groups decides
+// when it is set; otherwise, once the household has an admin, only admins may.
+func (widget *dockerControllerWidget) mayAct(user *authenticatedUser) bool {
+	if len(widget.ActionGroups) > 0 {
+		return userInGroups(user, widget.ActionGroups)
+	}
+	if widget.Providers != nil && widget.Providers.app != nil && widget.Providers.app.hasHouseholdAdmin() {
+		return user.IsAdmin()
+	}
+	return true
+}
+
 func (widget *dockerControllerWidget) handleRequest(w http.ResponseWriter, r *http.Request) {
+	var user *authenticatedUser
+	if widget.Providers != nil && widget.Providers.app != nil {
+		user = widget.Providers.app.getAuthenticatedUser(w, r)
+	}
+	if !widget.mayAct(user) {
+		http.Error(w, "you can't control containers from here", http.StatusForbidden)
+		return
+	}
+
 	action := r.PathValue("action")
 	parts := strings.Split(strings.Trim(action, "/"), "/")
+	if len(parts) >= 2 && parts[len(parts)-1] == "remove" && !widget.AllowRemove {
+		http.Error(w, "removing is turned off for this widget, set allow-remove: true to turn it on", http.StatusForbidden)
+		return
+	}
 
 	if len(parts) < 2 {
 		http.Error(w, "invalid action", http.StatusBadRequest)
