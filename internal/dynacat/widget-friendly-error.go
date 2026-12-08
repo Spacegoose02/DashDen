@@ -2,6 +2,7 @@ package dynacat
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -29,7 +30,7 @@ func friendlyWidgetError(err error) string {
 		return "The service took too long to answer."
 	case strings.Contains(msg, "x509"), strings.Contains(msg, "certificate"):
 		return "The service's certificate isn't trusted. Try allow-insecure: true."
-	case strings.HasSuffix(msg, ": forbidden"), strings.HasSuffix(msg, ": unauthorized"):
+	case strings.HasSuffix(msg, ": forbidden"), strings.HasSuffix(msg, ": unauthorized"), strings.Contains(msg, ": forbidden ("):
 		return "The service refused the request. Check the API key or token."
 	case friendlyStatus(msg) != "":
 		switch friendlyStatus(msg) {
@@ -43,7 +44,7 @@ func friendlyWidgetError(err error) string {
 			return "The service returned an error."
 		}
 	case strings.Contains(msg, "no content"), strings.Contains(msg, "failed to retrieve any content"):
-		return "Nothing came back from the service."
+		return "None of the sources sent anything back."
 	}
 	return "This widget couldn't load."
 }
@@ -68,4 +69,16 @@ func friendlyStatus(msg string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// noContentBecause keeps the first source's error when every source failed,
+// so the widget can say why (refused, not found, timed out) instead of only
+// that nothing came back.
+func noContentBecause(errs []error) error {
+	for _, err := range errs {
+		if err != nil {
+			return fmt.Errorf("%w: %w", errNoContent, err)
+		}
+	}
+	return errNoContent
 }

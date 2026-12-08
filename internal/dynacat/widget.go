@@ -205,6 +205,7 @@ type widgetBase struct {
 	cacheType           cacheType            `yaml:"-"`
 	nextUpdate          time.Time            `yaml:"-"`
 	updateRetriedTimes  int                  `yaml:"-"`
+	lastFresh           time.Time            `yaml:"-"` // DashDen: widget-freshness.go
 	widgetAccess        `yaml:",inline"`
 }
 
@@ -430,12 +431,14 @@ func (w *widgetBase) canContinueUpdateAfterHandlingErr(err error) bool {
 
 		w.withError(nil)
 		w.withNotice(err)
+		w.markFresh() // DashDen
 		return true
 	}
 
 	w.withNotice(nil)
 	w.withError(nil)
 	w.scheduleNextUpdate()
+	w.markFresh() // DashDen
 	return true
 }
 

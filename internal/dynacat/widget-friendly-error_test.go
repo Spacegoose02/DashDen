@@ -26,4 +26,19 @@ func TestFriendlyWidgetError(t *testing.T) {
 	if got := friendlyWidgetError(fmt.Errorf("x: %w", errPartialContent)); got != "Some of this widget's data couldn't load." {
 		t.Errorf("partial: %q", got)
 	}
+
+	if got := friendlyWidgetError(errNoContent); got != "None of the sources sent anything back." {
+		t.Errorf("no content: %q", got)
+	}
+	allFailed := noContentBecause([]error{nil, errors.New("unexpected status code 403 from https://feed"), errors.New("timeout")})
+	if !errors.Is(allFailed, errNoContent) {
+		t.Errorf("noContentBecause lost errNoContent")
+	}
+	if got := friendlyWidgetError(allFailed); got != "The service refused the request. Check the API key or token." {
+		t.Errorf("all sources failed: %q", got)
+	}
+	proxy := errors.New(`Get "https://x/": Forbidden (proxy: host not allowed)`)
+	if got := friendlyWidgetError(noContentBecause([]error{proxy})); got != "The service refused the request. Check the API key or token." {
+		t.Errorf("forbidden mid-message: %q", got)
+	}
 }

@@ -32,6 +32,10 @@ New behaviour goes in **new files**. An upstream file only gets a short hook tha
 | Feed thumbnails: big images get time to download, the image proxy never sends half an image, and a picture that fails to load shows the placeholder instead of collapsing | `image-fetch.go`, `static/js/thumbnail-fallback.js` | |
 | Error page instead of exiting when the config is broken at startup | `config-error-page.go` | `configuration.md` |
 | Pages answer within 3 seconds; slow widgets show a placeholder | `page-progressive.go` | |
+| Pages, widget content and API answers sent gzipped; app JS and CSS compressed once instead of per request; versioned static files cached for a year; smaller logo and icons; reduced motion respected everywhere | `response-gzip.go`, `static/css/dashden.css` | |
+| "updated 2h ago" on a widget whose data is older than it should be | `widget-freshness.go` | |
+| Offline badge when a screen loses the server | `static/js/connection-badge.js` | |
+| Widget errors say why when every source failed (refused, not found, timed out) | `widget-friendly-error.go` | |
 | Short, readable widget errors | `widget-friendly-error.go` | |
 | Config health and Page use cards in Settings | `settings-health.go`, `page-usage.go` | `settings.md` |
 | More menu for pages that don't fit in the header | `static/js/nav-overflow.js` | |
@@ -94,6 +98,13 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | `templates/document.html` | One line so a theme chosen on the profile wins over the browser's saved theme; `appStarted` in `pageData` | Small |
 | `static/js/page.js` | Exposes `dynacatSetupDynamicRelativeTime` on `window`; the SSE handler passes to-do changes on and reloads after a config change | Small |
 | `static/js/editor.js` | Live theme preview in the styling modal, dynawidgets owner, `offerUndo` after a save; bento grid canvas, tile size button, Layout and `full` width page options | Re-apply if upstream rewrites the modal |
+| `dynacat.go` (compression and caching) | Page, page content, widget content and `/api/v1` routes wrapped in `gzipDynamicFunc`; `/static/<hash>/` and the CSS bundles use `versionedAssetCacheDuration` / `versionedAssetCacheControl` | Re-wrap the routes if upstream renames them |
+| `widget.go` (freshness) | `lastFresh` field; `markFresh()` in both success branches of `canContinueUpdateAfterHandlingErr` | Three lines |
+| `templates/widget-base.html` (freshness) | `IsStale` block with the "updated … ago" label in the header | Small |
+| `widget-rss.go`, `widget-releases.go` | When every source failed, return `noContentBecause(errs)` instead of a bare `errNoContent` | One line each |
+| `static/js/page.js` (offline badge) | The SSE `open` and `onerror` handlers dispatch `dashden:live` | Three lines |
+| `templates/page.html` (scripts) | `connection-badge.js`; `defer` on the docker-controller, den-app and home-assistant scripts | Small |
+| `dynacat.go` (precompressed assets) | `/static/<hash>/` route wrapped in `precompressedStaticAssets`, CSS bundles in `precompressedCSSBundle` | Two lines |
 | `static/css/site.css` | Kiosk styles at the end | Append-only |
 | `static/css/main.css` | Imports `config-problems.css`, `dashden.css`, `theme-styles.css` and `bento.css` | Four lines |
 | `templates/theme-style.gotmpl`, `templates/theme-preset-preview.html` | The theme's `StyleCSS`; the name on picker buttons | One line each |

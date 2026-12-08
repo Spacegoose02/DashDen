@@ -2302,6 +2302,9 @@ function _initSSE() {
 
     const url = `${pageData.baseURL}/api/sse/updates`;
     _sseSource = new EventSource(url, { withCredentials: true });
+    // DashDen: connection-badge.js shows an Offline badge while this is down.
+    const _announceLive = (connected) => document.dispatchEvent(new CustomEvent('dashden:live', { detail: { connected } }));
+    _sseSource.addEventListener('open', () => _announceLive(true));
 
     _sseSource.addEventListener('widget-update', function(event) {
         try {
@@ -2326,6 +2329,7 @@ function _initSSE() {
         if (_intentionallyClosed) {
             return;
         }
+        _announceLive(false);
         if (_sseSource.readyState === EventSource.CLOSED) {
             window.location.reload();
         }

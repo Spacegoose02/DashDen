@@ -1088,16 +1088,16 @@ func (a *application) isRequestHTTPS(r *http.Request) bool {
 func (a *application) server() (func() error, func() error) {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /{$}", a.handlePageRequest)
-	mux.HandleFunc("GET /{page}", a.handlePageRequest)
+	mux.Handle("GET /{$}", gzipDynamicFunc(a.handlePageRequest)) // DashDen: response-gzip.go
+	mux.Handle("GET /{page}", gzipDynamicFunc(a.handlePageRequest))
 
-	mux.HandleFunc("GET /api/pages/{page}/content/{$}", a.handlePageContentRequest)
+	mux.Handle("GET /api/pages/{page}/content/{$}", gzipDynamicFunc(a.handlePageContentRequest))
 
 	if !a.Config.Theme.DisablePicker {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)
 	}
 
-	mux.HandleFunc("GET /api/widgets/{widget}/content/{$}", a.handleWidgetContentRequest)
+	mux.Handle("GET /api/widgets/{widget}/content/{$}", gzipDynamicFunc(a.handleWidgetContentRequest))
 	mux.HandleFunc("POST /api/widgets/{widget}/action/{action...}", a.handleWidgetActionRequest)
 	mux.HandleFunc("GET /api/sse/updates", a.handleSSEUpdates)
 	mux.HandleFunc("GET /api/image-proxy/{hash}", a.handleImageProxyRequest)
@@ -1128,9 +1128,9 @@ func (a *application) server() (func() error, func() error) {
 	}
 
 	if a.Config.API.Enabled {
-		mux.HandleFunc("GET /api/v1/pages", a.handleAPIPages)
-		mux.HandleFunc("GET /api/v1/pages/{page}", a.handleAPIPage)
-		mux.HandleFunc("GET /api/v1/widgets/{apiID}", a.handleAPIWidget)
+		mux.Handle("GET /api/v1/pages", gzipDynamicFunc(a.handleAPIPages))
+		mux.Handle("GET /api/v1/pages/{page}", gzipDynamicFunc(a.handleAPIPage))
+		mux.Handle("GET /api/v1/widgets/{apiID}", gzipDynamicFunc(a.handleAPIWidget))
 		mux.HandleFunc("OPTIONS /api/v1/{path...}", a.handleAPIPreflight)
 	}
 
@@ -1151,10 +1151,10 @@ func (a *application) server() (func() error, func() error) {
 
 	mux.Handle(
 		fmt.Sprintf("GET /static/%s/{path...}", getStaticFSHash()),
-		gzipTextAssets(http.StripPrefix(
+		precompressedStaticAssets("/static/"+getStaticFSHash(), gzipTextAssets(http.StripPrefix( // DashDen: response-gzip.go
 			"/static/"+getStaticFSHash(),
-			fileServerWithCache(http.FS(staticFS), STATIC_ASSETS_CACHE_DURATION),
-		)),
+			fileServerWithCache(http.FS(staticFS), versionedAssetCacheDuration),
+		))),
 	)
 
 	if a.Config.Server.CacheDir != "" {
@@ -1185,14 +1185,14 @@ func (a *application) server() (func() error, func() error) {
 
 	serveCSSBundle := func(contents []byte) http.Handler {
 		return gzipTextAssets(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Add("Cache-Control", assetCacheControlValue)
+			w.Header().Add("Cache-Control", versionedAssetCacheControl) // DashDen
 			w.Header().Add("Content-Type", "text/css; charset=utf-8")
 			w.Write(contents)
 		}))
 	}
 
-	mux.Handle(fmt.Sprintf("GET /static/%s/css/bundle.css", getStaticFSHash()), serveCSSBundle(bundledCSSContents))
-	mux.Handle(fmt.Sprintf("GET /static/%s/css/editor-bundle.css", getStaticFSHash()), serveCSSBundle(bundledEditorCSSContents))
+	mux.Handle(fmt.Sprintf("GET /static/%s/css/bundle.css", getStaticFSHash()), precompressedCSSBundle("bundle.css", bundledCSSContents, serveCSSBundle(bundledCSSContents))) // DashDen
+	mux.Handle(fmt.Sprintf("GET /static/%s/css/editor-bundle.css", getStaticFSHash()), precompressedCSSBundle("editor-bundle.css", bundledEditorCSSContents, serveCSSBundle(bundledEditorCSSContents)))
 
 	a.registerPWARoutes(mux) // DashDen: pwa.go
 
