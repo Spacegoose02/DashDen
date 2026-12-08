@@ -1151,10 +1151,10 @@ func (a *application) server() (func() error, func() error) {
 
 	mux.Handle(
 		fmt.Sprintf("GET /static/%s/{path...}", getStaticFSHash()),
-		gzipTextAssets(http.StripPrefix(
+		precompressedStaticAssets("/static/"+getStaticFSHash(), gzipTextAssets(http.StripPrefix( // DashDen: response-gzip.go
 			"/static/"+getStaticFSHash(),
-			fileServerWithCache(http.FS(staticFS), versionedAssetCacheDuration), // DashDen: response-gzip.go
-		)),
+			fileServerWithCache(http.FS(staticFS), versionedAssetCacheDuration),
+		))),
 	)
 
 	if a.Config.Server.CacheDir != "" {
@@ -1191,8 +1191,8 @@ func (a *application) server() (func() error, func() error) {
 		}))
 	}
 
-	mux.Handle(fmt.Sprintf("GET /static/%s/css/bundle.css", getStaticFSHash()), serveCSSBundle(bundledCSSContents))
-	mux.Handle(fmt.Sprintf("GET /static/%s/css/editor-bundle.css", getStaticFSHash()), serveCSSBundle(bundledEditorCSSContents))
+	mux.Handle(fmt.Sprintf("GET /static/%s/css/bundle.css", getStaticFSHash()), precompressedCSSBundle("bundle.css", bundledCSSContents, serveCSSBundle(bundledCSSContents))) // DashDen
+	mux.Handle(fmt.Sprintf("GET /static/%s/css/editor-bundle.css", getStaticFSHash()), precompressedCSSBundle("editor-bundle.css", bundledEditorCSSContents, serveCSSBundle(bundledEditorCSSContents)))
 
 	a.registerPWARoutes(mux) // DashDen: pwa.go
 

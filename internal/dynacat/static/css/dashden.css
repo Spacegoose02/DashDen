@@ -188,3 +188,33 @@
         scroll-behavior: auto !important;
     }
 }
+
+/* "updated 2h ago" on a widget whose data is older than it should be. */
+.widget-stale {
+    margin-left: auto;
+    font-size: var(--font-size-h6, 1.1rem);
+    color: var(--color-text-subdue);
+    white-space: nowrap;
+}
+
+/* Offline badge (connection-badge.js). */
+.connection-badge {
+    position: fixed;
+    bottom: 1.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100;
+    padding: 0.5rem 1.2rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-negative);
+    background: var(--color-widget-background);
+    color: var(--color-text-highlight);
+    font-size: var(--font-size-h6, 1.1rem);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    white-space: nowrap;
+}
+.connection-badge[hidden] { display: none; }
+@media (max-width: 768px) {
+    /* Clear the mobile navigation bar. */
+    .connection-badge { bottom: 6.5rem; }
+}

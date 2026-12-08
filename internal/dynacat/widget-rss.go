@@ -212,7 +212,7 @@ func (widget *rssWidget) fetchItemsFromFeeds() (rssFeedItemList, error) {
 	}
 
 	if failed == len(requests) {
-		return nil, errNoContent
+		return nil, noContentBecause(errs) // DashDen: widget-friendly-error.go
 	}
 
 	if failed > 0 {

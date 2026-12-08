@@ -121,3 +121,58 @@ func TestGzipDynamicJSON(t *testing.T) {
 		t.Fatal("body changed")
 	}
 }
+
+func TestPrecompressedStaticAssets(t *testing.T) {
+	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Fallback", "1")
+	})
+	h := precompressedStaticAssets("/static/abc", fallback)
+
+	want, err := readAllFromStaticFS("js/page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 2; i++ { // the second request is served from the stored bytes
+		req := httptest.NewRequest("GET", "/static/abc/js/page.js", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		res := rec.Result()
+		if res.Header.Get("Content-Encoding") != "gzip" || !strings.Contains(res.Header.Get("Content-Type"), "javascript") {
+			t.Fatalf("headers: %v", res.Header)
+		}
+		if !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+			t.Fatalf("cache: %q", res.Header.Get("Cache-Control"))
+		}
+		if readMaybeGzip(t, res) != string(want) {
+			t.Fatal("body differs from the file")
+		}
+	}
+
+	for name, req := range map[string]*http.Request{
+		"no gzip": httptest.NewRequest("GET", "/static/abc/js/page.js", nil),
+		"missing": func() *http.Request {
+			r := httptest.NewRequest("GET", "/static/abc/js/nope.js", nil)
+			r.Header.Set("Accept-Encoding", "gzip")
+			return r
+		}(),
+		"png": func() *http.Request {
+			r := httptest.NewRequest("GET", "/static/abc/logo.png", nil)
+			r.Header.Set("Accept-Encoding", "gzip")
+			return r
+		}(),
+		"range": func() *http.Request {
+			r := httptest.NewRequest("GET", "/static/abc/js/page.js", nil)
+			r.Header.Set("Accept-Encoding", "gzip")
+			r.Header.Set("Range", "bytes=0-10")
+			return r
+		}(),
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Header().Get("X-Fallback") != "1" {
+			t.Errorf("%s: expected the fallback handler", name)
+		}
+	}
+}

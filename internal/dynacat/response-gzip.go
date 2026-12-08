@@ -1,10 +1,16 @@
 package dynacat
 
 import (
+	"bytes"
 	"compress/gzip"
 	"fmt"
+	"io/fs"
+	"mime"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -164,3 +170,83 @@ func gzipDynamicFunc(next http.HandlerFunc) http.Handler {
 const versionedAssetCacheDuration = 365 * 24 * time.Hour
 
 var versionedAssetCacheControl = fmt.Sprintf("public, max-age=%d, immutable", int(versionedAssetCacheDuration.Seconds()))
+
+// The app's own JS and CSS never change while it runs, yet they were gzipped
+// again for every request. Each file is now compressed once, at the best
+// level, and the same bytes are sent from then on. Anything this can't
+// handle (no gzip support, a range request, a missing file) goes on to next.
+type precompressedEntry struct {
+	once sync.Once
+	data []byte
+	ok   bool
+}
+
+var precompressedAssets sync.Map // name -> *precompressedEntry
+
+func precompressedBytes(name string, load func() ([]byte, error)) ([]byte, bool) {
+	v, _ := precompressedAssets.LoadOrStore(name, &precompressedEntry{})
+	e := v.(*precompressedEntry)
+	e.once.Do(func() {
+		raw, err := load()
+		if err != nil {
+			return
+		}
+		var buf bytes.Buffer
+		gz, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		gz.Write(raw)
+		gz.Close()
+		e.data, e.ok = buf.Bytes(), true
+	})
+	return e.data, e.ok
+}
+
+func acceptsPrecompressed(r *http.Request) bool {
+	return r.Header.Get("Range") == "" && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+}
+
+func writePrecompressed(w http.ResponseWriter, r *http.Request, data []byte, contentType, cacheControl string) {
+	h := w.Header()
+	h.Add("Vary", "Accept-Encoding")
+	h.Set("Content-Type", contentType)
+	h.Set("Content-Encoding", "gzip")
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	h.Set("Cache-Control", cacheControl)
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		w.Write(data)
+	}
+}
+
+// precompressedStaticAssets serves compressible files under prefix from staticFS precompressed.
+func precompressedStaticAssets(prefix string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix), "/")
+		ext := strings.ToLower(path.Ext(name))
+		if !acceptsPrecompressed(r) || !compressibleAssetExtensions[ext] || name == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		data, ok := precompressedBytes("static/"+name, func() ([]byte, error) { return fs.ReadFile(staticFS, name) })
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		contentType := mime.TypeByExtension(ext)
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		writePrecompressed(w, r, data, contentType, versionedAssetCacheControl)
+	})
+}
+
+// precompressedCSSBundle serves a built CSS bundle precompressed, falling back to next.
+func precompressedCSSBundle(name string, contents []byte, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !acceptsPrecompressed(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		data, _ := precompressedBytes("bundle/"+name, func() ([]byte, error) { return contents, nil })
+		writePrecompressed(w, r, data, "text/css; charset=utf-8", versionedAssetCacheControl)
+	})
+}

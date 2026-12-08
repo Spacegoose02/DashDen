@@ -198,7 +198,7 @@ func fetchLatestReleases(ctx context.Context, requests []*releaseRequest) (appRe
 	}
 
 	if failed == len(requests) {
-		return nil, errNoContent
+		return nil, noContentBecause(errs) // DashDen: widget-friendly-error.go
 	}
 
 	releases.sortByNewest()

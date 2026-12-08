@@ -26,6 +26,9 @@
             </svg>
         </div>
         {{- end }}
+        {{- if .IsStale }}{{/* DashDen: widget-freshness.go */}}
+        <span class="widget-stale" title="Last updated {{ .UpdatedAt.Format "Jan 2, 15:04" }}">updated <span data-dynamic-relative-time="{{ .UpdatedAt.Unix }}"></span> ago</span>
+        {{- end }}
         {{- if and .Error .ContentAvailable }}
         <div class="notice-icon notice-icon-major" title="{{ .Error }}"></div>
         {{- else if .Notice }}
