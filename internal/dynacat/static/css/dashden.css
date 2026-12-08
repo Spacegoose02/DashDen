@@ -177,3 +177,14 @@
 }
 
 @import "dashden-monitor.css";
+
+/* People who ask their system for less motion get it everywhere: no slide-ins,
+   pulses or smooth scrolling, only the end state. */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
