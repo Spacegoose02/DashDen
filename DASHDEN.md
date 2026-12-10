@@ -33,8 +33,8 @@ New behaviour goes in **new files**. An upstream file only gets a short hook tha
 | Error page instead of exiting when the config is broken at startup | `config-error-page.go` | `configuration.md` |
 | Pages answer within 3 seconds; slow widgets show a placeholder | `page-progressive.go` | |
 | Pages, widget content and API answers sent gzipped; app JS and CSS compressed once instead of per request; versioned static files cached for a year; smaller logo and icons; reduced motion respected everywhere | `response-gzip.go`, `static/css/dashden.css` | |
-| "updated 2h ago" on a widget whose data is older than it should be | `widget-freshness.go` | |
-| Offline badge when a screen loses the server | `static/js/connection-badge.js` | |
+| "updated 2h ago" on a widget whose data is older than it should be | `widget-freshness.go` | `dynamic-updates.md` |
+| Offline badge when a screen loses the server | `static/js/connection-badge.js` | `dynamic-updates.md` |
 | Widget errors say why when every source failed (refused, not found, timed out) | `widget-friendly-error.go` | |
 | Short, readable widget errors | `widget-friendly-error.go` | |
 | Config health and Page use cards in Settings | `settings-health.go`, `page-usage.go` | `settings.md` |

@@ -10,7 +10,7 @@
 
 <p align="center">Self-hosted dashboard built for people who want their information in one place.<br>DashDen is a personal fork of <a href="https://github.com/Panonim/dynacat">Dynacat</a> by Panonim, itself forked from Glance. It focuses on dynamic content updates and seamless integration with external applications.</p>
 
-![](docs/docs/images/readme-main-image.png)
+![DashDen home page on a bento grid with the clock, calendar, notice board, services, to-do list and news](docs/docs/images/readme-main-image.png)
 
 ## Features List
 ### Various widgets
@@ -43,12 +43,22 @@
 ### Optimized for mobile devices
 Because you'll want to take it with you on the go.
 
-![](docs/docs/images/mobile-preview.png)
+<p align="center"><img width="320" src="docs/docs/images/mobile-preview.png" alt="DashDen on a phone"></p>
 
 ### Themeable
-Easily create your own theme by tweaking a few numbers or choose from one of the [already available themes](docs/docs/themes.md).
+Pick one of 27 built-in themes (glass, neon, cozy, retro, kids and more), or make your own by tweaking a few numbers. Each person's choice follows them to every device. See [Themes](docs/docs/themes.md).
 
-![](docs/docs/images/themes-example.png)
+![The same page in twelve built-in themes](docs/docs/images/themes-example.png)
+
+### Bento pages
+Put every widget on one grid of tiles that fills a phone, a laptop or an ultrawide monitor. Drag tiles around and resize them in the editor. See [`layout: bento`](docs/docs/configuration.md#layout).
+
+![A bento page in six themes](docs/docs/images/bento-page-styles.png)
+
+### Made for a household
+Give everyone a profile with a name, an avatar, a role and their own home page, manage it all from the Settings screen, and put a page on the wall with kiosk mode. See [Household](docs/docs/household.md) and [Settings](docs/docs/settings.md).
+
+![Settings, People tab](docs/docs/images/settings-people.png)
 
 <br>
 
