@@ -30,6 +30,25 @@ All widgets support an `update-interval` property to control how often they refr
 > [!NOTE]
 > Relative timestamps (e.g., "5 minutes ago") are updated every 60 seconds on the client side even if the widget data itself hasn't been refreshed.
 
+
+## When data is old or the server is gone
+
+A wall tablet that stopped updating looks just like one that works, so DashDen tells you when what's on screen may be out of date. Neither needs any setup.
+
+### "updated 2h ago" on a widget
+
+When a widget keeps showing old data because its service stopped answering, its header says how old the data is, with a red dot. The label ticks along with the other relative times and goes away after the next good update.
+
+![A widget header showing "updated 1m ago" with a red dot](images/stale-widget-label.png)
+
+A widget counts as out of date when its last update failed, or when its data is more than twice as old as its refresh interval (its `cache`, or its `update-interval` if you set that without a `cache`), with a floor of 10 minutes so quick widgets don't flag after one slow update. Widgets that don't fetch anything, such as the clock or calendar, never show it.
+
+### Offline badge
+
+When a screen loses the server for more than 8 seconds (Wi-Fi drop, server restart, browser offline), an **Offline** badge appears at the top and says when the last update came in. It goes away on its own when the connection comes back.
+
+![The Offline badge at the top of the page, with "last update just now"](images/offline-badge.png)
+
 ---
 
 ## Default Widget Update Intervals

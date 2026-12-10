@@ -623,6 +623,8 @@ Anyone can also switch on **Wide view** with the arrows button in the header. It
 #### `layout`
 `columns` (the default) or `bento`. A bento page puts every widget on one grid of tiles. Wider screens get more grid columns, so the same page fills a phone, a laptop or an ultrawide monitor. Tiles of different sizes pack together without gaps.
 
+![A bento page in six themes](images/bento-page-styles.png)
+
 Set each widget's size with `tile`:
 
 ```yaml
@@ -664,6 +666,8 @@ Tiles can be up to 6 columns wide and 6 tile heights tall.
 A widget without a `tile` can take its size from its `css-class` instead: `bento-s` (1x1), `bento-w` (2x1), `bento-t` (1x2) or `bento-l` (2x2). The family app widget files use these, so they size themselves on a bento page. A `tile` on the widget wins over its class.
 
 A tile with a height scrolls its content if it doesn't fit. On phones every tile is one column and as tall as its content. In the editor, a bento page shows its widgets on the grid; drag them to reorder and press the size button on a card to change its tile.
+
+![A bento page in the editor](images/bento-editor.png)
 
 #### `desktop-navigation-width`
 The maximum width of the desktop navigation. Useful if you have a few pages that use a different width than the rest and don't want the navigation to jump abruptly when going to and away from those pages. Possible values are `default`, `slim` and `wide`.
@@ -2041,6 +2045,8 @@ Each source has `app` (`bingebandit`, `lootden` or `wavelength`), `url`, `token`
 
 A shared board where the family leaves short notes for each other: "Pizza night Friday", "Dog has been fed". Notes show who left them, with their household avatar, and disappear on their own after a week. Notes are kept in the SQLite database at `server.db-path`.
 
+![Notice board with notes from Mom and Ava](images/notice-board-preview.png)
+
 Anyone can post unless you set `post-groups`. People can remove their own notes and admins can remove any note. Without sign-in, notes are anonymous and anyone can remove them.
 
 Example:
@@ -2077,6 +2083,8 @@ The most notes shown at once. Older notes beyond this are hidden until newer one
 ### News Coverage
 
 Groups headlines from your news feeds into stories and shows how each story is covered across the political spectrum, like Ground News. Each story gets a coverage bar (left in blue, center in grey, right in red) and a source count; tap the count to see every outlet that ran it, with the outlet's lean and factuality. The **Blindspots** tab lists stories that nearly all come from one side, and the bar at the top shows the overall lean of your feeds.
+
+![News coverage widget with coverage bars and one story opened to show its outlets](images/news-coverage-preview.png)
 
 The outlet is worked out from each article's link, so feeds that pass through an aggregator still work. With FreshRSS, open a saved query, choose **Share**, turn on RSS and paste the link here. Google News feeds work too: the outlet's name at the end of the headline is used.
 
@@ -2464,7 +2472,7 @@ Example:
 
 Preview:
 
-![](images/monitor-widget-preview.png)
+![Monitor widgets with icon tiles, a dot for services that are up and tinted rows for ones that are down](images/services-tab/after-balanced.png)
 
 You can hover over the "ERROR" text to view more information.
 

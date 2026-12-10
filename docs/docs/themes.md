@@ -4,6 +4,8 @@
 
 DashDen comes with 27 themes that everyone can pick from the theme picker, next to any presets in your config. Each person's choice is saved to their profile. A theme is more than colors: its **style** sets corner rounding, glass, glow, wallpaper, font and text size. Styles work over every page layout.
 
+![The same page in twelve built-in themes](images/themes-example.png)
+
 | Group | Themes |
 | ----- | ------ |
 | Everyday | Cozy Den, Latte, Glass, Aurora, Daylight, Midnight, Minimal, High Contrast |

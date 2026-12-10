@@ -8,6 +8,8 @@ If any [household](household.md) member has `role: admin`, only admins can open 
 
 ## Overview
 
+![Settings, Overview tab with the getting started checklist, config health and page use](images/settings-overview.png)
+
 This tab covers the sign-in methods in use, the household, the number of pages, how many secrets the config uses without a value, how many saved versions there are, and where the config file lives.
 
 ## Getting started
@@ -19,6 +21,8 @@ Until the basics are done, the Overview tab starts with a short checklist: make 
 **Page use** counts how often each page is opened (not by whom) and when it was last opened. Pages nobody has opened in 30 days are marked as candidates to remove.
 
 ## People
+
+![Settings, People tab](images/settings-people.png)
 
 Add, edit and remove [household](household.md) members: username, name, avatar (an emoji, initials or an image URL), role, home page, theme and extra groups. The username has to match what the person signs in with.
 
