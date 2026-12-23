@@ -63,7 +63,7 @@ Origins allowed to call the API from a browser. See [CORS](#cors).
 
 > [!NOTE]
 >
-> The API is read-only. There is no endpoint that changes configuration, triggers actions or writes anything.
+> The API is read-only. There is no endpoint that changes configuration, triggers actions or writes anything. To let an AI app read the dashboard, see [AI access](mcp.md).
 
 ## Authentication
 
