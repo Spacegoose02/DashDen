@@ -69,6 +69,8 @@ type config struct {
 		AllowedOrigins         []string `yaml:"allowed-origins"`
 	} `yaml:"api"`
 
+	MCP mcpConfig `yaml:"mcp"` // DashDen: mcp-server.go
+
 	Document struct {
 		Head template.HTML `yaml:"head"`
 	} `yaml:"document"`
@@ -666,6 +668,10 @@ func isConfigStateValid(config *config) error {
 	}
 
 	if err := validateProxyAuthConfig(config); err != nil {
+		return err
+	}
+
+	if err := validateMCPConfig(&config.MCP); err != nil { // DashDen: mcp-server.go
 		return err
 	}
 

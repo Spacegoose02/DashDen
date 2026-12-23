@@ -12,6 +12,7 @@
     { "id": "env-options", "title": "Env Options", "file": "docs/env-options.md" },
     { "id": "extensions", "title": "Extensions", "file": "docs/extensions.md" },
     { "id": "faq", "title": "Faq", "file": "docs/faq.md" },
+    { "id": "mcp", "title": "AI access (MCP)", "file": "docs/mcp.md" },
     { "id": "installation", "title": "Installation", "file": "docs/installation.md" },
     { "id": "preconfigured-pages", "title": "Preconfigured Pages", "file": "docs/preconfigured-pages.md" },
     { "id": "shared-widget-options", "title": "Shared Widget Options", "file": "docs/shared-widget-options.md" },

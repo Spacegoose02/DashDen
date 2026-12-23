@@ -143,6 +143,7 @@ func (a *application) renameInConfigFiles(oldName, newName string) error {
 		return &settingsRefusal{oldName + " isn't set up in the main config file, so DashDen can't rename them here."}
 	}
 
+	renameInMCPTokens(root, oldName, newName)
 	candidates := map[string][]byte{}
 	renameInLists(mainDoc, oldName, newName)
 	b, err := marshalDocument(mainDoc)

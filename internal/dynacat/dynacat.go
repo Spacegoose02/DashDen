@@ -966,6 +966,12 @@ func (a *application) VersionedAssetPath(asset string) string {
 
 const todoMaxBodyBytes = 1 << 20
 
+// personalTodoKey is where a person's own copy of a per-person list is kept.
+// The unit separator keeps it apart from any list id a config could contain.
+func personalTodoKey(listID string, user *authenticatedUser) string {
+	return listID + "\x1f" + user.Username
+}
+
 func (a *application) authorizeTodoRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	listID := r.PathValue("listID")
 	pages, exists := a.todoListIDToPages[listID]
@@ -986,9 +992,7 @@ func (a *application) authorizeTodoRequest(w http.ResponseWriter, r *http.Reques
 			w.Write([]byte(`{"error": "Unauthorized"}`))
 			return "", false
 		}
-		// The unit separator keeps personal lists apart from any list id a
-		// config could contain.
-		return listID + "\x1f" + user.Username, true
+		return personalTodoKey(listID, user), true
 	}
 	return listID, true
 }
@@ -1161,6 +1165,8 @@ func (a *application) server() (func() error, func() error) {
 		mux.Handle("GET /api/v1/widgets/{apiID}", gzipDynamicFunc(a.handleAPIWidget))
 		mux.HandleFunc("OPTIONS /api/v1/{path...}", a.handleAPIPreflight)
 	}
+
+	a.registerMCPRoutes(mux) // DashDen: mcp-server.go
 
 	if a.EditorEnabled || recoveryCode() != "" {
 		a.registerSettingsRoutes(mux)
