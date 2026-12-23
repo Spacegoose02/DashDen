@@ -16,6 +16,8 @@ on:
 env:
   UPSTREAM: Panonim/dynacat
   LABEL: upstream-watch
+  # Without this, gh picks the "upstream" remote and works on Dynacat's issues.
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   watch:
@@ -80,7 +82,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COUNT: ${{ steps.report.outputs.count }}
         run: |
-          gh label create "$LABEL" --color 0E8A16 --description "Pending upstream Dynacat changes" 2>/dev/null || true
+          gh label create "$LABEL" --color 0E8A16 --description "Pending upstream Dynacat changes" --force
           issue="$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number')"
           if [ "$COUNT" -eq 0 ]; then
             [ -n "$issue" ] && gh issue close "$issue" --comment "DashDen has everything from upstream."

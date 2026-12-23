@@ -154,10 +154,11 @@ type page struct {
 		Size    string  `yaml:"size"`
 		Widgets widgets `yaml:"widgets"`
 	} `yaml:"columns"`
-	AllowedUsers       []string   `yaml:"allowed-users"`
-	AllowedGroups      []string   `yaml:"allowed-groups"`
-	PrimaryColumnIndex int8       `yaml:"-"`
-	mu                 sync.Mutex `yaml:"-"`
+	AllowedUsers       []string     `yaml:"allowed-users"`
+	AllowedGroups      []string     `yaml:"allowed-groups"`
+	PrimaryColumnIndex int8         `yaml:"-"`
+	mu                 sync.Mutex   `yaml:"-"`
+	snapshot           pageSnapshot `yaml:"-"` // DashDen: page-snapshot.go
 }
 
 func (p *page) DynamicUpdatesEnabled() bool {

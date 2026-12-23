@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -283,7 +282,7 @@ func (a *application) handleSSEUpdates(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	client := &sseClient{
-		ch:   make(chan string, 16),
+		ch:   make(chan string, 256),
 		done: r.Context().Done(),
 		user: user,
 	}
@@ -351,49 +350,15 @@ func (a *application) sseCheckAndPushUpdates(ctx context.Context) {
 		return
 	}
 
-	now := time.Now()
-
-	var wg sync.WaitGroup
-	for widgetID, w := range a.widgetByID {
-		if !w.requiresUpdate(&now) {
+	// DashDen: every page on its own, see page-snapshot.go.
+	for p := range a.Config.Pages {
+		pg := &a.Config.Pages[p]
+		if !pg.DynamicUpdatesEnabled() || !pg.snapshot.updating.CompareAndSwap(false, true) {
 			continue
 		}
-
-		pg, exists := a.widgetToPage[widgetID]
-		if !exists {
-			continue
-		}
-
-		if !pg.DynamicUpdatesEnabled() {
-			continue
-		}
-
-		wg.Add(1)
-		go func(w widget, pg *page) {
-			defer wg.Done()
-
-			pg.mu.Lock()
-			defer pg.mu.Unlock()
-
-			recheckNow := time.Now()
-			if !w.requiresUpdate(&recheckNow) {
-				return
-			}
-
-			w.update(withSharedFetchMaxAge(ctx, w.getCacheDuration()))
-			html := string(w.Render())
-
-			type payload struct {
-				WidgetID uint64 `json:"widgetId"`
-				HTML     string `json:"html"`
-			}
-			msg, err := json.Marshal(payload{WidgetID: w.GetID(), HTML: html})
-			if err != nil {
-				return
-			}
-
-			a.sseBroadcastWidgetUpdate(pg, w.GetID(), string(msg))
-		}(w, pg)
+		go func() {
+			defer pg.snapshot.updating.Store(false)
+			a.pushPageUpdates(ctx, pg)
+		}()
 	}
-	wg.Wait()
 }

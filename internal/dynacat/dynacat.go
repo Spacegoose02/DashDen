@@ -369,6 +369,7 @@ func newApplication(c *config) (*application, error) {
 				app.widgetByAPIID[apiID] = widget
 			}
 			widget.setProviders(providers)
+			page.snapshot.setTitle(widget) // DashDen
 
 			switch v := widget.(type) {
 			case *groupWidget:
@@ -647,6 +648,7 @@ type templateData struct {
 	AccessiblePages []*page
 	OIDCError       string
 	lateWidgets     map[uint64]bool
+	fromSnapshot    bool // DashDen: page-snapshot.go
 }
 
 func (a *application) populateTemplateRequestData(data *templateRequestData, r *http.Request, user *authenticatedUser) {
@@ -749,13 +751,21 @@ func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Re
 	isCacheBuilding := false
 
 	func() {
-		page.mu.Lock()
-
-		// DashDen: answer within a few seconds, see page-progressive.go.
-		done, late := page.updateWidgetsWithin(pageWidgetWait)
+		// DashDen: answer within a few seconds, see page-progressive.go and
+		// page-snapshot.go.
+		started := time.Now()
+		if !page.lockWithin(pageWidgetWait) {
+			pageData.fromSnapshot = true
+			err = pageContentTemplate.Execute(&responseBytes, pageData)
+			return
+		}
+		done, late := page.updateWidgetsWithin(max(pageWidgetWait-time.Since(started), 0))
 		defer func() {
 			go func() {
 				<-done
+				for id := range late {
+					page.keepSnapshotOf(id)
+				}
 				page.mu.Unlock()
 			}()
 		}()
@@ -879,9 +889,11 @@ func (a *application) handleWidgetContentRequest(w http.ResponseWriter, r *http.
 	defer page.mu.Unlock()
 
 	// DashDen: a placeholder's update finished while we waited for the lock.
-	if !takeStillLoading(widgetID) {
+	now := time.Now()
+	if !takeStillLoading(widgetID) || widget.requiresUpdate(&now) {
 		widget.update(context.Background())
 	}
+	page.keepSnapshotOf(widgetID)
 
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -926,6 +938,7 @@ func (a *application) handleWidgetActionRequest(w http.ResponseWriter, r *http.R
 	// DashDen: show the change on every other open screen too.
 	rec := &statusRecorder{ResponseWriter: w}
 	widget.handleRequest(rec, r)
+	page.keepSnapshotOf(widgetID)
 	if rec.succeeded() {
 		a.pushAfterWidgetAction(widget)
 	}
@@ -1125,6 +1138,7 @@ func (a *application) server() (func() error, func() error) {
 	if a.todoStorage != nil {
 		mux.HandleFunc("GET /api/todo/{listID}", a.handleTodoLoad)
 		mux.HandleFunc("PUT /api/todo/{listID}", a.handleTodoSave)
+		mux.HandleFunc("POST /api/todo/{listID}/sync", a.handleTodoSync) // DashDen: todo-sync.go
 	}
 
 	if a.Config.API.Enabled {

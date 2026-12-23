@@ -54,20 +54,49 @@ function saveToLocalStorage(id, data) {
 
 async function loadFromServer(id) {
     const res = await fetch(`/api/todo/${encodeURIComponent(id)}`);
-    return res.ok ? res.json() : [];
+    if (!res.ok) throw new Error(`loading the list failed: ${res.status}`);
+    return res.json();
 }
 
 // DashDen: names this tab when it saves, so the live update for its own
 // change doesn't make it load the list again.
 const tabID = Math.random().toString(36).slice(2, 12);
 
-async function saveToServer(id, data) {
-    await fetch(`/api/todo/${encodeURIComponent(id)}`, {
-        method: 'PUT',
+// DashDen: sends what this screen changed (base is the list it started from)
+// and returns the list as the server has it afterwards. See todo-sync.go.
+async function syncWithServer(id, base, tasks) {
+    const res = await fetch(`/api/todo/${encodeURIComponent(id)}/sync`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-DashDen-Tab': tabID },
-        body: JSON.stringify(data)
+        body: JSON.stringify({ base, tasks })
     });
+    if (!res.ok) throw new Error(`saving the list failed: ${res.status}`);
+    return res.json();
 }
+
+// Changes that haven't reached the server yet survive a reload of this tab,
+// such as the one after a server restart. pwa.js drops them on sign-out.
+const pendingKey = (id) => `dashden-todo-pending-${id}`;
+
+function readPending(id) {
+    try {
+        return JSON.parse(sessionStorage.getItem(pendingKey(id)));
+    } catch (e) {
+        return null;
+    }
+}
+
+function writePending(id, pending) {
+    try {
+        if (pending) sessionStorage.setItem(pendingKey(id), JSON.stringify(pending));
+        else sessionStorage.removeItem(pendingKey(id));
+    } catch (e) {
+        // Storage is full or blocked; the change is still retried from memory.
+    }
+}
+
+const sameTasks = (a, b) => a.length === b.length &&
+    a.every((t, i) => t.text === b[i].text && t.checked === b[i].checked);
 
 function Item(unserialize = {}, onTextUpdate, onCheckUpdate, onDelete, onEscape, onDragStart) {
     let item, input, inputArea;
@@ -193,6 +222,15 @@ function Todo(id, storageType, collapseAfterConfig) {
     let reorderable;
     let isDragging = false;
     let isExpanded = false;
+    // DashDen, for lists kept on the server:
+    let base = [];        // the server's list as this screen last showed it
+    let changed = false;  // something here hasn't been sent yet
+    let syncing = false;
+    let stale = false;    // the server has a newer list than this screen
+    let missed = false;   // it changed again while we were talking to it
+    let retryTimer = null;
+    let retryDelay = 0;
+    let status = null;
 
     const applyCollapsibleState = () => {
         if (!shouldCollapse) {
@@ -234,31 +272,133 @@ function Todo(id, storageType, collapseAfterConfig) {
         isDragging = false;
         if (shouldCollapse) items.classList.add("no-reveal-animation");
         applyCollapsibleState();
+        if (changed || stale) contactServer();
     };
     const onDragStart = (event, element) => {
         isDragging = true;
         reorderable.component.onDragStart(event, element);
     };
 
-    const serializeItems = () => items.children.map(item => item.component.serialize());
+    // Copies, so a list kept as the base doesn't change along with the items.
+    const serializeItems = () => items.children.map(item => ({ ...item.component.serialize() }));
     const saveItems = () => {
         if (isDragging) return;
 
         const data = serializeItems();
         if (useServer) {
-            saveToServer(id, data);
+            changed = true;
+            flush();
         } else {
+            changed = false;
             saveToLocalStorage(id, data);
         }
     };
+    // Replacing the items would throw away what someone is doing to one.
+    const busy = () => isDragging || queuedForRemoval > 0 || items.contains(document.activeElement);
+
+    const showStatus = (message) => {
+        if (!message) {
+            status?.remove();
+            return;
+        }
+        if (!status) status = elem().classes("todo-status", "size-h6", "color-negative").attrs({ role: "status" });
+        status.textContent = message;
+        if (!status.isConnected) inputContainer.after(status);
+    };
+
+    const retryLater = (message) => {
+        showStatus(message);
+        retryDelay = Math.min(retryDelay ? retryDelay * 2 : 2000, 60000);
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(contactServer, retryDelay);
+    };
+
+    const accept = (data) => {
+        retryDelay = 0;
+        clearTimeout(retryTimer);
+        showStatus("");
+        if (sameTasks(data, serializeItems())) {
+            base = data;
+            stale = false;
+        } else if (busy()) {
+            stale = true;
+        } else {
+            renderItems(data);
+            base = data;
+            stale = false;
+        }
+    };
+
+    const flush = async () => {
+        if (!useServer || syncing || isDragging) return;
+        syncing = true;
+        try {
+            while (changed && !isDragging) {
+                changed = false;
+                const tasks = serializeItems();
+                writePending(id, { base, tasks });
+                const merged = await syncWithServer(id, base, tasks);
+                writePending(id, null);
+                // The server has these now. If the screen can't show the merged
+                // list yet, the next change is measured from here.
+                base = tasks;
+                if (!changed) accept(merged);
+                else stale = true;
+            }
+        } catch (e) {
+            changed = true;
+            retryLater("Not saved yet. Trying again.");
+        } finally {
+            syncing = false;
+        }
+        catchUp();
+    };
+
+    const catchUp = () => {
+        if (!missed || retryDelay > 0) return;
+        missed = false;
+        reload();
+    };
+
+    const reload = async () => {
+        if (syncing) {
+            missed = true;
+            return;
+        }
+        syncing = true;
+        try {
+            const data = await loadFromServer(id);
+            // A change made meanwhile goes first; its answer has the full list.
+            if (!changed) accept(data);
+        } catch (e) {
+            retryLater("Couldn't load this list. Trying again.");
+        } finally {
+            syncing = false;
+        }
+        if (changed) flush();
+        else catchUp();
+    };
+
+    const contactServer = () => {
+        if (!useServer) return;
+        if (syncing) missed = true;
+        else if (changed) flush();
+        else reload();
+    };
+
     const renderItems = (data) => {
+        lastAddedItem = null;
         items.replaceChildren(...data.map(d => newItem(d)));
         inputContainer.classesIf(data.length > 0, "margin-bottom-15");
         applyCollapsibleState();
     };
 
     const onItemRepositioned = () => saveItems();
-    const debouncedOnItemUpdate = throttledDebounce(saveItems, 10, 1000);
+    const debouncedSave = throttledDebounce(saveItems, 10, 1000);
+    const debouncedOnItemUpdate = () => {
+        changed = true;
+        debouncedSave();
+    };
 
     const onItemDelete = (item) => {
         if (lastAddedItem === item) lastAddedItem = null;
@@ -376,41 +516,37 @@ function Todo(id, storageType, collapseAfterConfig) {
     applyCollapsibleState();
 
     if (useServer) {
-        loadFromServer(id).then(data => {
-            renderItems(data);
-        });
+        // Something this tab couldn't save before it was reloaded goes first.
+        const pending = readPending(id);
+        if (pending) {
+            renderItems(pending.tasks);
+            base = pending.base;
+            changed = true;
+        }
+        contactServer();
 
         // DashDen: someone changed this list on another screen. Load it
-        // again, but not under someone typing in or dragging this one; wait
-        // until they leave it and their own change has been saved.
-        let stale = false;
-        let reloadTimer = null;
-        const busy = () => isDragging ||
-            items.contains(document.activeElement) ||
-            inputContainer.contains(document.activeElement);
-        const reload = () => {
-            if (busy()) {
-                stale = true;
-                return;
-            }
-            stale = false;
-            loadFromServer(id).then(data => {
-                if (!busy()) renderItems(data);
-                else stale = true;
-            });
+        // again, but not under someone editing or dragging a task; wait until
+        // they leave it and their own change has been saved.
+        const refresh = () => {
+            stale = true;
+            if (!busy()) contactServer();
         };
         document.addEventListener('dashden:todo-changed', (event) => {
             const { todoId, from } = event.detail || {};
-            if (todoId !== id || from === tabID) return;
-            reload();
+            if (todoId === id && from !== tabID) refresh();
         });
-        const onLeave = () => {
-            if (!stale) return;
-            clearTimeout(reloadTimer);
-            reloadTimer = setTimeout(reload, 1500);
-        };
-        items.addEventListener('focusout', onLeave);
-        inputContainer.addEventListener('focusout', onLeave);
+        // Back online: don't wait for the retry timer.
+        document.addEventListener('dashden:live', (event) => {
+            if (event.detail?.connected && (changed || retryDelay > 0)) contactServer();
+        });
+        let leaveTimer = null;
+        items.addEventListener('focusout', () => {
+            clearTimeout(leaveTimer);
+            leaveTimer = setTimeout(() => {
+                if (stale) refresh();
+            }, 1500);
+        });
     }
 
     return todoElement;
