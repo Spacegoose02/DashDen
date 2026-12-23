@@ -45,6 +45,7 @@ New behaviour goes in **new files**. An upstream file only gets a short hook tha
 | To-do lists merge changes from several screens, keep retrying a save that failed, and are never replaced by a screen that couldn't load them | `todo-sync.go`, `static/js/todo.js` | |
 | A service that hangs doesn't hold up other widgets, other pages or the page itself | `page-snapshot.go` | |
 | Signing out cancels a password session for good, copies of the cookie included, also after a restart | `session-revocations.go` | `authentication.md` |
+| Built-in read-only MCP server for AI apps; each token reads as one person | `mcp-server.go`, `mcp-tools.go` | `mcp.md` |
 | Tests run on every pull request and before an image is published | `.github/workflows/test.yml` | |
 | Undo in the editor right after a change | `editor-undo.go` | |
 | Built-in themes and theme styles (glass, neon, kids and more) | `theme-styles.go`, `static/css/theme-styles.css` | `themes.md` |
@@ -64,6 +65,7 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | ---- | -------------------- | ---------------------- |
 | `config.go` | `user.credential` (kept for username changes); `auth.proxy`, `theme.seasonal`, `theme.builtin-themes` and `household` fields; proxy auth counts as a sign-in method; calls `validateProxyAuthConfig` and `validateHousehold`; `recursiveParseYAMLIncludes` calls `parseYAMLIncludesWithArgs`, a line-by-line version that reads `with:` blocks; page `layout` and `bento-columns` fields, `width: full` and the `validatePageLayout` call | Keep the three fields and the two validate calls; port upstream include changes into `parseYAMLIncludesWithArgs` and mirror them in `recursiveConfigLineMap` |
 | `config-editor.go` | `UserAllowedToEdit` returns `user.IsAdmin()` once the household has an admin; `widgetSlot` gains `shared`/`sharedCount`; includes with `with:` become shared slots; edit, remove and move call `checkSharedSlot` | Re-apply the four hooks |
+| `config.go`, `dynacat.go`, `settings-rename.go` (AI access) | `mcp` field and `validateMCPConfig`; `registerMCPRoutes`; `personalTodoKey` split out of `authorizeTodoRequest`; `renameInMCPTokens` | One line each |
 | `cli.go` | `check` and `config:check` run the config check | Small |
 | `auth.go` | `authenticatedUser` gains `Name`, `Email`, `IsProxy`, `member` and `DisplayName()`; `getAuthenticatedUser` wraps the result in `withHousehold` and tries the proxy headers | The upstream function body becomes `getSignedInUser`; re-apply the wrapper |
 | `auth.go` (sessions) | "Stay signed in" flag and period in the token; `userWithPassword` ignores capitals and returns the configured name; revoked tokens are kept by hash for the longer period and saved through `revokedSessions`; tokens without a nonce still work once | Keep `verifySessionTokenFor` and the hashing |
