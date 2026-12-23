@@ -18,6 +18,8 @@ type todoStorage struct {
 	once sync.Once
 	db   *sql.DB
 	err  error
+	// DashDen: held while a list is read, merged and written (todo-sync.go).
+	writeMu sync.Mutex
 }
 
 func newTodoStorage(path string) *todoStorage {
@@ -83,6 +85,12 @@ func (s *todoStorage) loadTasks(listID string) ([]todoTask, error) {
 }
 
 func (s *todoStorage) saveTasks(listID string, tasks []todoTask) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.replaceTasks(listID, tasks)
+}
+
+func (s *todoStorage) replaceTasks(listID string, tasks []todoTask) error {
 	if err := s.init(); err != nil {
 		return err
 	}

@@ -105,6 +105,7 @@ func (a *application) pushWidget(w widget, refresh bool) {
 		w.update(withSharedFetchMaxAge(context.Background(), w.getCacheDuration()))
 	}
 	html := string(w.Render())
+	pg.keepSnapshotOf(w.GetID())
 	pg.mu.Unlock()
 
 	msg, err := json.Marshal(widgetUpdatePayload{WidgetID: w.GetID(), HTML: html})

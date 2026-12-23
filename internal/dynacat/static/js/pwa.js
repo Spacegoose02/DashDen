@@ -13,6 +13,9 @@
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || !/\/logout$/.test(form.action)) return;
         navigator.serviceWorker.controller?.postMessage("dashden-forget");
+        try {
+            Object.keys(sessionStorage).filter((k) => k.startsWith("dashden-todo-pending-")).forEach((k) => sessionStorage.removeItem(k));
+        } catch (e) {}
     }, true);
 
     // A quiet badge while the device is offline.

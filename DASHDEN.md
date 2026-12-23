@@ -42,6 +42,9 @@ New behaviour goes in **new files**. An upstream file only gets a short hook tha
 | Installable app that opens the last-seen pages offline | `pwa.go`, `static/pwa/sw.js`, `static/js/pwa.js` | |
 | Live updates: notice boards, den apps, shared to-do lists and config changes reach every open screen | `live-updates.go` | |
 | Shared database waits instead of failing with "database is locked" | `sqlite-open.go` | |
+| To-do lists merge changes from several screens, keep retrying a save that failed, and are never replaced by a screen that couldn't load them | `todo-sync.go`, `static/js/todo.js` | |
+| A service that hangs doesn't hold up other widgets, other pages or the page itself | `page-snapshot.go` | |
+| Tests run on every pull request and before an image is published | `.github/workflows/test.yml` | |
 | Undo in the editor right after a change | `editor-undo.go` | |
 | Built-in themes and theme styles (glass, neon, kids and more) | `theme-styles.go`, `static/css/theme-styles.css` | `themes.md` |
 | Bento pages, `tile` sizes (or a `bento-s`/`-w`/`-t`/`-l` css-class), `width: full` and the Wide view button | `page-bento.go`, `static/js/bento.js`, `static/css/bento.css` | `configuration.md` |
@@ -85,7 +88,10 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | `dynacat.go` (pages) | `handlePageContentRequest` uses `updateWidgetsWithin` and unlocks the page when updates finish; `handleWidgetContentRequest` skips the update for a widget that just finished as a placeholder; `templateData.lateWidgets`; `pageUsage.setPath` and `pageUsage.record` | Re-apply if upstream changes page rendering |
 | `dynacat.go` (live updates) | `handleWidgetActionRequest` records the status and calls `pushAfterWidgetAction`; `handleTodoSave` calls `pushTodoChange`; the `/sw.js` route via `registerPWARoutes`; the `POST /api/editor/undo` route | Four lines |
 | `notice-storage.go`, `todo-storage.go`, `user-prefs.go` | Open the database with `openSQLite` | One call each |
-| `static/js/todo.js` | Sends `X-DashDen-Tab` when saving and reloads the list on `dashden:todo-changed` | Re-apply if upstream rewrites server storage |
+| `static/js/todo.js` | Server lists are saved with `syncWithServer` (what changed, not the whole list), retried until saved and reloaded on `dashden:todo-changed` | Re-apply if upstream rewrites server storage |
+| `todo-storage.go` (merging) | `writeMu`; `saveTasks` locks it and calls `replaceTasks` | Small |
+| `sse.go` (update loop) | `sseCheckAndPushUpdates` runs `pushPageUpdates` per page; bigger client buffer | Keep ours |
+| `dynacat.go`, `config.go` (snapshots) | `page.snapshot`; `lockWithin`, `fromSnapshot` and `keepSnapshotOf` in the page, widget content and action handlers; the `/api/todo/{listID}/sync` route | Re-apply if upstream changes page rendering |
 | `config-fields.go` | `customIconField.cacheURL` calls `cachedIconURL` instead of downloading | One call |
 | `image_cache.go` | `IsBuildingCache` leaves background icon downloads out | One line |
 | `image_cache.go` (downloads) | Downloads use `imageCacheClient` (15 s instead of 5 s) | One line |
@@ -111,7 +117,7 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | `templates/theme-style.gotmpl`, `templates/theme-preset-preview.html` | The theme's `StyleCSS`; the name on picker buttons | One line each |
 | `dynacat.go` (themes) | `withBuiltinThemes` after the presets merge | Three lines |
 | `static/css/widgets.css` | Imports `widget-den-app.css` and `widget-news-coverage.css` | One line |
-| `.github/workflows/deploy.yml` | Builds the DashDen image | Small |
+| `.github/workflows/deploy.yml` | Builds the DashDen image; every job needs `test` | Small |
 | `README.md` | DashDen branding | Keep ours |
 
 ## Upstreaming

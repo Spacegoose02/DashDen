@@ -85,14 +85,25 @@ func (p *page) updateWidgetsWithin(wait time.Duration) (done chan struct{}, late
 // RenderWidget is what page-content.html calls for each widget: the widget
 // itself, or a placeholder while its first update is still running.
 func (t templateData) RenderWidget(w widget) template.HTML {
+	if t.fromSnapshot {
+		return t.Page.renderSnapshot(w)
+	}
 	if t.lateWidgets[w.GetID()] {
 		return widgetLoadingPlaceholder(w)
 	}
-	return w.Render()
+	html := w.Render()
+	if t.Page != nil {
+		t.Page.snapshot.keep(w.GetID(), html)
+	}
+	return html
 }
 
 func widgetLoadingPlaceholder(w widget) template.HTML {
-	title := template.HTMLEscapeString(w.GetTitle())
+	return widgetPlaceholder(w, w.GetTitle())
+}
+
+func widgetPlaceholder(w widget, title string) template.HTML {
+	title = template.HTMLEscapeString(title)
 	header := ""
 	if title != "" {
 		header = `<div class="widget-header"><h2 class="uppercase widget-title-wrapper"><span>` + title + `</span></h2></div>`
