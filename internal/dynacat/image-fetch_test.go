@@ -9,7 +9,17 @@ import (
 	"testing"
 )
 
+// allowLocalImages lets a test fetch from its own local server, which the
+// image proxy's client refuses as a private address.
+func allowLocalImages(t *testing.T) {
+	t.Helper()
+	guarded := imageProxyHTTPClient
+	imageProxyHTTPClient = &http.Client{Timeout: imageProxyFetchTimeout}
+	t.Cleanup(func() { imageProxyHTTPClient = guarded })
+}
+
 func TestServeProxiedImageSendsWholeImage(t *testing.T) {
+	allowLocalImages(t)
 	img := bytes.Repeat([]byte{0xFF, 0xD8}, 4096)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
@@ -44,6 +54,7 @@ func TestServeProxiedImageSendsWholeImage(t *testing.T) {
 }
 
 func TestServeProxiedImageCutOffIsNotCached(t *testing.T) {
+	allowLocalImages(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Content-Length", "100000")
@@ -75,6 +86,7 @@ func TestServeProxiedImageCutOffIsNotCached(t *testing.T) {
 }
 
 func TestServeProxiedImageRejectsNonImages(t *testing.T) {
+	allowLocalImages(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html>sign in</html>"))
