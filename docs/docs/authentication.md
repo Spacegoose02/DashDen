@@ -71,6 +71,10 @@ server:
 
 This tells Dynacat to read the real client IP from the `X-Forwarded-For` header.
 
+### Sessions
+
+Login sessions last until the browser closes, and 14 days at most, or 90 days after the last visit with **Stay signed in**. Logging out cancels the session itself, not just the cookie, so a copy of the cookie stops working too, also after a restart. To end every session at once, change `secret-key` or the user's password.
+
 ---
 
 ## OIDC Authentication
@@ -126,6 +130,8 @@ The `redirect-url` must match the callback URL configured in your identity provi
 These are saved as `button-name`, `create-accounts`, `new-account-role` and `hide-button` under `auth.oidc`. If the provider can't be reached when DashDen starts, DashDen still starts and the button tries again, saying so if it's still down.
 
 **Stay signed in** works for the sign-in button too: tick it before pressing the button and that device stays signed in for 90 days after its last visit. Without it, the session ends when the browser closes, and after 14 days at most. With `auto-redirect-oidc`, the choice last made on that device is used. Single sign-on sessions are kept in `dynacat.db`, so restarting or updating DashDen doesn't sign anyone out.
+
+While password login is enabled, an OIDC login whose username matches a user under `auth.users` is refused, so an identity provider account can't take over that user's `allowed-users` pages and editor rights. If both are the same person, give them a [household](household.md) profile with that username (**Settings > People**) and they can use either way in. Otherwise rename one of them, or set `disable-password: true`.
 
 ### Disabling password auth (OIDC-only mode)
 
