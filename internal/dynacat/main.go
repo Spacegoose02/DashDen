@@ -1,10 +1,14 @@
 package dynacat
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -36,12 +40,19 @@ func Main() int {
 	case cliIntentVersionPrint:
 		fmt.Println(buildVersion)
 	case cliIntentServe:
-		if err := serveFirstRunSetupIfNoConfig(options.configPath); err != nil {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		err := serveFirstRunSetupIfNoConfig(ctx, options.configPath)
+		if ctx.Err() != nil {
+			return 0
+		}
+		if err != nil {
 			slog.Error("First run setup failed", "error", err)
 			return 1
 		}
 
-		if err := serveApp(options.configPath); err != nil {
+		if err := serveApp(ctx, options.configPath); err != nil {
 			slog.Error("Failed to serve app", "error", err)
 			return 1
 		}
@@ -96,9 +107,10 @@ func Main() int {
 	return 0
 }
 
-func serveApp(configPath string) error {
+func serveApp(ctx context.Context, configPath string) error {
 	// TODO: refactor, hard to reason about with all the callbacks and simultaneous operations
 	exitChannel := make(chan struct{})
+	var exitErr error
 	hadValidConfigOnStartup := false
 	var stopServer func() error
 
@@ -200,7 +212,10 @@ func serveApp(configPath string) error {
 		onChange(contents)
 	}
 
-	configContents, configIncludes, err := waitForReadableConfig(configPath)
+	configContents, configIncludes, err := waitForReadableConfig(ctx, configPath)
+	if ctx.Err() != nil {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("parsing config: %w", err)
 	}
@@ -235,12 +250,24 @@ func serveApp(configPath string) error {
 		}
 		app.configPath = configPath
 
-		startServer, _ := app.server()
-		if err := startServer(); err != nil {
-			return fmt.Errorf("starting server: %w", err)
-		}
+		var startServer func() error
+		startServer, stopServer = app.server()
+		go func() {
+			if err := startServer(); err != nil {
+				exitErr = fmt.Errorf("starting server: %w", err)
+				close(exitChannel)
+			}
+		}()
 	}
 
-	<-exitChannel
-	return nil
+	select {
+	case <-exitChannel:
+		return exitErr
+	case <-ctx.Done():
+		slog.Info("Shutting down")
+		if stopServer != nil {
+			stopServer()
+		}
+		return nil
+	}
 }

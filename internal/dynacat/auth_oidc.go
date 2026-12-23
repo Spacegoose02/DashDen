@@ -257,6 +257,12 @@ func (a *application) handleOIDCCallback(w http.ResponseWriter, r *http.Request)
 	}
 	groups := extractGroupsClaim(claims, groupsClaim)
 
+	if a.oidcUsernameTaken(username) {
+		slog.Warn("OIDC username matches a password user, login refused", "username", username)
+		http.Redirect(w, r, baseURL+"/login?error=username_taken", http.StatusSeeOther)
+		return
+	}
+
 	if !oidcUserAllowed(a.Config.Auth.OIDC, username, groups) {
 		slog.Warn("OIDC user not in allowed users/groups", "username", username)
 		http.Redirect(w, r, baseURL+"/login?error=not_allowed", http.StatusSeeOther)
@@ -335,6 +341,19 @@ func (a *application) oidcProfileDecision(username, email string) (string, bool,
 		return username, false, false
 	}
 	return username, *create, !*create
+}
+
+// Usernames are shared by page and editor rules, so an IdP user must not take over a password user's name.
+// DashDen: a household profile says who a username belongs to, so someone with one can use both ways in.
+func (a *application) oidcUsernameTaken(username string) bool {
+	if a.Config.Auth.DisablePassword {
+		return false
+	}
+	if _, u := a.findPasswordUser(username); u == nil {
+		return false
+	}
+	_, _, m := a.findMemberForSignIn(username, "")
+	return m == nil
 }
 
 func oidcUserAllowed(cfg *oidcConfig, username string, groups []string) bool {

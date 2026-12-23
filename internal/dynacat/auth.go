@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -29,7 +31,9 @@ const AUTH_TOKEN_SECRET_LENGTH = 32
 const AUTH_USERNAME_HASH_LENGTH = 32
 const AUTH_SECRET_KEY_LENGTH = AUTH_TOKEN_SECRET_LENGTH + AUTH_USERNAME_HASH_LENGTH
 const AUTH_TIMESTAMP_LENGTH = 8
-const AUTH_TOKEN_DATA_LENGTH = AUTH_USERNAME_HASH_LENGTH + AUTH_TIMESTAMP_LENGTH
+const AUTH_TOKEN_NONCE_LENGTH = 16
+const AUTH_TOKEN_DATA_LENGTH = AUTH_USERNAME_HASH_LENGTH + AUTH_TIMESTAMP_LENGTH + AUTH_TOKEN_NONCE_LENGTH
+const authLegacyTokenDataLength = AUTH_USERNAME_HASH_LENGTH + AUTH_TIMESTAMP_LENGTH
 
 const AUTH_TOKEN_VALID_PERIOD = 14 * 24 * time.Hour
 const AUTH_TOKEN_REGEN_BEFORE = 7 * 24 * time.Hour
@@ -99,6 +103,10 @@ func generateSessionTokenFor(usernameHash []byte, secret []byte, now time.Time, 
 	}
 	expires := now.Add(period).Unix()
 	binary.LittleEndian.PutUint64(data[AUTH_USERNAME_HASH_LENGTH:], uint64(expires)|flag)
+	// The nonce keeps a login in the same second as a logout from reissuing the revoked token.
+	if _, err := rand.Read(data[AUTH_USERNAME_HASH_LENGTH+AUTH_TIMESTAMP_LENGTH:]); err != nil {
+		return "", err
+	}
 
 	h := hmac.New(sha256.New, secret[0:AUTH_TOKEN_SECRET_LENGTH])
 	h.Write(data)
@@ -131,12 +139,16 @@ func verifySessionToken(token string, secretBytes []byte, now time.Time) ([]byte
 // verifySessionTokenFor also reports whether the token was made with "Stay
 // signed in".
 func verifySessionTokenFor(token string, secretBytes []byte, now time.Time) ([]byte, bool, bool, error) {
-	tokenBytes, err := base64.StdEncoding.DecodeString(token)
+	// Strict rejects non-zero padding bits, so a revoked token can't be re-encoded into a string the denylist doesn't know.
+	tokenBytes, err := base64.StdEncoding.Strict().DecodeString(token)
 	if err != nil {
 		return nil, false, false, err
 	}
 
-	if len(tokenBytes) != AUTH_TOKEN_DATA_LENGTH+32 {
+	// DashDen: tokens made before the nonce was added are still accepted, and replaced on their next visit.
+	dataLength := len(tokenBytes) - sha256.Size
+	legacy := dataLength == authLegacyTokenDataLength
+	if !legacy && dataLength != AUTH_TOKEN_DATA_LENGTH {
 		return nil, false, false, fmt.Errorf("token length is invalid")
 	}
 
@@ -146,10 +158,10 @@ func verifySessionTokenFor(token string, secretBytes []byte, now time.Time) ([]b
 
 	usernameHashBytes := tokenBytes[0:AUTH_USERNAME_HASH_LENGTH]
 	timestampBytes := tokenBytes[AUTH_USERNAME_HASH_LENGTH : AUTH_USERNAME_HASH_LENGTH+AUTH_TIMESTAMP_LENGTH]
-	providedSignatureBytes := tokenBytes[AUTH_TOKEN_DATA_LENGTH:]
+	providedSignatureBytes := tokenBytes[dataLength:]
 
 	h := hmac.New(sha256.New, secretBytes[0:32])
-	h.Write(tokenBytes[0:AUTH_TOKEN_DATA_LENGTH])
+	h.Write(tokenBytes[0:dataLength])
 	expectedSignatureBytes := h.Sum(nil)
 
 	if !hmac.Equal(expectedSignatureBytes, providedSignatureBytes) {
@@ -168,7 +180,7 @@ func verifySessionTokenFor(token string, secretBytes []byte, now time.Time) ([]b
 		regenBefore = AUTH_REMEMBER_REGEN_BEFORE
 	}
 	return usernameHashBytes,
-		time.Unix(expiresTimestamp, 0).Add(-regenBefore).Before(now),
+		legacy || time.Unix(expiresTimestamp, 0).Add(-regenBefore).Before(now),
 		remember,
 		nil
 }
@@ -243,13 +255,8 @@ func (a *application) handleAuthenticationAttempt(w http.ResponseWriter, r *http
 		json.NewEncoder(w).Encode(map[string]int{"triesLeft": a.authAttemptsLeft(ip)})
 	}
 
-	_, u := a.findPasswordUser(creds.Username)
+	_, u := a.userWithPassword(creds.Username, creds.Password)
 	if u == nil {
-		refuse()
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword(u.PasswordHash, []byte(creds.Password)); err != nil {
 		refuse()
 		return
 	}
@@ -349,16 +356,54 @@ func (a *application) verifyUserPassword(username, password string) *authenticat
 		return nil
 	}
 
-	username, u := a.findPasswordUser(username)
+	username, u := a.userWithPassword(username, password)
 	if u == nil {
 		return nil
 	}
 
-	if bcrypt.CompareHashAndPassword(u.PasswordHash, []byte(password)) != nil {
-		return nil
+	return &authenticatedUser{Username: username}
+}
+
+// Unknown usernames still run bcrypt against a dummy hash so they take as long to reject as a wrong password.
+// Returns the name as the config spells it.
+func (a *application) userWithPassword(username, password string) (string, *user) {
+	configured, u := a.findPasswordUser(username)
+	hash := a.Config.Auth.dummyPasswordHash
+	if u != nil {
+		hash = u.PasswordHash
 	}
 
-	return &authenticatedUser{Username: username}
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || u == nil {
+		return "", nil
+	}
+
+	return configured, u
+}
+
+// Logged-out password session tokens mapped to when they would expire anyway, shared across config reloads.
+// DashDen: kept by hash and saved to the database, see session-revocations.go.
+var revokedSessionTokens sync.Map
+var revokedSessionTokensPruned atomic.Int64
+
+func revokeSessionToken(token string) {
+	now := time.Now()
+	// The swap lets a single logout per minute do the pruning.
+	if last := revokedSessionTokensPruned.Load(); now.Unix()-last >= 60 && revokedSessionTokensPruned.CompareAndSwap(last, now.Unix()) {
+		revokedSessionTokens.Range(func(k, expires any) bool {
+			if now.After(expires.(time.Time)) {
+				revokedSessionTokens.Delete(k)
+			}
+			return true
+		})
+	}
+	key, expires := sessionKey(token), now.Add(AUTH_REMEMBER_VALID_PERIOD)
+	revokedSessionTokens.Store(key, expires)
+	revokedSessions.save(key, expires, now)
+}
+
+func sessionTokenRevoked(token string) bool {
+	_, revoked := revokedSessionTokens.Load(sessionKey(token))
+	return revoked
 }
 
 func (a *application) getAuthenticatedUser(w http.ResponseWriter, r *http.Request) *authenticatedUser {
@@ -372,7 +417,7 @@ func (a *application) getSignedInUser(w http.ResponseWriter, r *http.Request) *a
 
 	if a.PasswordEnabled && len(a.Config.Auth.Users) > 0 {
 		token, err := r.Cookie(AUTH_SESSION_COOKIE_NAME)
-		if err == nil && token.Value != "" {
+		if err == nil && token.Value != "" && !sessionTokenRevoked(token.Value) {
 			usernameHash, shouldRegenerate, remember, err := verifySessionTokenFor(token.Value, a.authSecretKey, time.Now())
 			if err == nil {
 				username, exists := a.usernameHashToUsername[string(usernameHash)]
@@ -399,7 +444,7 @@ func (a *application) getSignedInUser(w http.ResponseWriter, r *http.Request) *a
 			sess, ok := a.oidcSessions.get(sessionCookie.Value)
 			if ok {
 				now := time.Now()
-				if !sess.expired(now) &&
+				if !sess.expired(now) && !a.oidcUsernameTaken(sess.Username) &&
 					oidcUserAllowed(a.Config.Auth.OIDC, sess.Username, sess.Groups) {
 					if a.oidcSessions.touch(sessionCookie.Value, now) {
 						a.setOIDCSessionCookie(w, r, sessionCookie.Value, sess.cookieExpiry(now))
@@ -556,6 +601,12 @@ func (a *application) AnyAuthEnabled() bool {
 }
 
 func (a *application) handleLogoutRequest(w http.ResponseWriter, r *http.Request) {
+	// Only validly signed tokens are stored, so junk cookies can't grow the denylist.
+	if token, err := r.Cookie(AUTH_SESSION_COOKIE_NAME); err == nil && token.Value != "" {
+		if _, _, err := verifySessionToken(token.Value, a.authSecretKey, time.Now()); err == nil {
+			revokeSessionToken(token.Value)
+		}
+	}
 	a.setAuthSessionCookie(w, r, "", time.Now().Add(-1*time.Hour))
 
 	var session *oidcSession

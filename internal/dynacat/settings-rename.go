@@ -79,7 +79,7 @@ func (a *application) handleSettingsPersonRename(w http.ResponseWriter, r *http.
 	}
 
 	carried := true
-	if err := renameUserData(appDBPath(&a.Config), oldName, newName); err != nil {
+	if err := renameUserData(a.Config.dbPath(), oldName, newName); err != nil {
 		carried = false
 		slog.Error("Username changed, but saved themes, notes or to-dos could not be moved", "from", oldName, "to", newName, "error", err)
 	}
@@ -245,13 +245,6 @@ func renameInSequence(seq *yaml.Node, oldName, newName string) bool {
 	return changed
 }
 
-func appDBPath(c *config) string {
-	if c.Server.DBPath != "" {
-		return c.Server.DBPath
-	}
-	return filepath.Join(c.assetsPath(), "dynacat.db")
-}
-
 // renameUserData moves saved themes, notes and per-person to-do lists over to
 // the new name. Tables that don't exist yet are skipped.
 func renameUserData(dbPath, oldName, newName string) error {
@@ -338,4 +331,3 @@ func renameTodoLists(tx *sql.Tx, oldName, newName string) error {
 	}
 	return nil
 }
-

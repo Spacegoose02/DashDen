@@ -129,7 +129,7 @@ func (widget *denNowWidget) update(ctx context.Context) {
 	if widget.Providers != nil {
 		for i := range items {
 			if items[i].ImageURL != "" {
-				items[i].ImageURL = widget.Providers.SecureImageURL(ctx, items[i].ImageURL, items[i].allowInsecure)
+				items[i].ImageURL = widget.Providers.SecureImageURL(ctx, items[i].ImageURL, items[i].allowInsecure, true)
 			}
 		}
 	}

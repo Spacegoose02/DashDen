@@ -45,7 +45,7 @@ func TestServeProxiedImageSendsWholeImage(t *testing.T) {
 	}
 
 	// The proxy keeps a copy where the image cache looks for it.
-	if _, err := os.Stat(filepath.Join(dir, hashString(imageURL)+".jpg")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, publicImageHash(imageURL)+".jpg")); err != nil {
 		t.Errorf("image not stored in cache: %v", err)
 	}
 	if u, ok := app.imageCache.cachedImageURL(imageURL); !ok || u == "" {
@@ -107,7 +107,7 @@ func TestServeProxiedImageRejectsNonImages(t *testing.T) {
 
 func TestSecureImageURLProxyAddressIsVersioned(t *testing.T) {
 	p := &widgetProviders{baseURL: "http://dash"}
-	got := p.SecureImageURL(t.Context(), "https://example.com/x.jpg", false)
+	got := p.SecureImageURL(t.Context(), "https://example.com/x.jpg", false, false)
 	want := "http://dash/api/image-proxy/" + hashString("https://example.com/x.jpg") + imageProxyURLVersion
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)

@@ -30,28 +30,41 @@ const (
 const imageProxyURLVersion = "?v=2"
 
 var (
-	imageCacheHTTPClient = &http.Client{
-		Transport: defaultHTTPClient.Transport,
-		Timeout:   imageCacheFetchTimeout,
+	imageCacheClients = map[bool]map[bool]*http.Client{ // by allowPrivate, then allowInsecure
+		false: {
+			false: withClientTimeout(publicOnlyHTTPClient, imageCacheFetchTimeout),
+			true:  withClientTimeout(publicOnlyInsecureHTTPClient, imageCacheFetchTimeout),
+		},
+		true: {
+			false: withClientTimeout(privateHTTPClient, imageCacheFetchTimeout),
+			true:  withClientTimeout(privateInsecureHTTPClient, imageCacheFetchTimeout),
+		},
 	}
-	imageCacheInsecureHTTPClient = &http.Client{
-		Transport: defaultInsecureHTTPClient.Transport,
-		Timeout:   imageCacheFetchTimeout,
-	}
-	imageProxyHTTPClient = &http.Client{
-		Transport:     publicOnlyTransport(defaultHTTPClient.Transport),
-		Timeout:       imageProxyFetchTimeout,
-		CheckRedirect: checkPublicRedirect,
-	}
-	imageProxyInsecureHTTPClient = &http.Client{
-		Transport:     publicOnlyTransport(defaultInsecureHTTPClient.Transport),
-		Timeout:       imageProxyFetchTimeout,
-		CheckRedirect: checkPublicRedirect,
-	}
+	imageProxyHTTPClient         = withClientTimeout(publicOnlyHTTPClient, imageProxyFetchTimeout)
+	imageProxyInsecureHTTPClient = withClientTimeout(publicOnlyInsecureHTTPClient, imageProxyFetchTimeout)
 )
 
-func imageCacheClient(allowInsecure bool) *http.Client {
-	return ternary(allowInsecure, imageCacheInsecureHTTPClient, imageCacheHTTPClient)
+// withClientTimeout is the same client, connections included, with another timeout.
+func withClientTimeout(client *http.Client, timeout time.Duration) *http.Client {
+	c := *client
+	c.Timeout = timeout
+	return &c
+}
+
+func imageCacheClient(allowInsecure, allowPrivate bool) *http.Client {
+	return imageCacheClients[allowPrivate][allowInsecure]
+}
+
+// publicImageHash names a cached image that was fetched with the address
+// checks on, as cacheFile does.
+func publicImageHash(rawURL string) string {
+	return hashString("public:" + rawURL)
+}
+
+// findPublicCopy looks for the copy storeImage keeps. It was fetched with the
+// address checks on, so any widget may use it.
+func (c *imageCache) findPublicCopy(rawURL, urlPath string) (string, bool) {
+	return c.findExistingFile(publicImageHash(rawURL), urlPath)
 }
 
 var errImageNotAvailable = errors.New("image not available")
@@ -127,17 +140,17 @@ func (a *application) serveProxiedImage(w http.ResponseWriter, r *http.Request, 
 	w.Write(body)
 }
 
-// storeImage saves an image fetched elsewhere under the name CacheURL would
-// give it. It does nothing if the file is already there.
+// storeImage saves an image fetched by the proxy where findPublicCopy and
+// widgets that only fetch public images look for it. It does nothing if the file is already there.
 func (c *imageCache) storeImage(rawURL string, contentType string, body []byte) {
-	if c == nil || c.dir == "" || len(body) == 0 {
+	if c == nil || c.dir == "" || !looksLikeImage(body) {
 		return
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return
 	}
-	hashHex := hashString(rawURL)
+	hashHex := publicImageHash(rawURL)
 	if _, found := c.findExistingFile(hashHex, parsed.Path); found {
 		return
 	}

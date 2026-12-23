@@ -207,7 +207,7 @@ func (widget *dynawidgetsWidget) update(ctx context.Context) {
 
 	widget.APIResponse = rawResponse
 	widget.Hidden = hidden
-	widget.CompiledHTML = rewriteImgSrcs(ctx, compiledHTML, widget.Providers)
+	widget.CompiledHTML = rewriteImgSrcs(ctx, compiledHTML, widget.Providers, nil, customAPIRequestHosts(widget.CustomAPIRequest, widget.Subrequests))
 	widget.noticeTemplateUpdate()
 }
 
@@ -380,7 +380,7 @@ func dynawidgetsRawTemplate(slug string, repo string) (raw string, title string,
 
 	slog.Info("Fetching dynawidget template", "slug", slug, "url", templateURL)
 
-	bodyBytes, _, etag, err := dynawidgetsDownloadTemplate(templateURL, "")
+	bodyBytes, _, etag, err := dynawidgetsDownloadTemplate(templateURL, repo, "")
 	if err != nil {
 		return "", "", err
 	}

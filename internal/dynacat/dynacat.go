@@ -73,11 +73,11 @@ type application struct {
 	oidcTriedAt  time.Time
 	oidcSessions *sessionStore
 
-	todoStorage      *todoStorage
-	userPrefs        *userPrefsStorage
-	todoListIDToPage map[string]*page
-	todoPerPerson    map[string]bool
-	noticeStorage    *noticeStorage
+	todoStorage       *todoStorage
+	userPrefs         *userPrefsStorage
+	todoListIDToPages map[string][]*page
+	todoPerPerson     map[string]bool
+	noticeStorage     *noticeStorage
 
 	sseMu                sync.RWMutex
 	sseClients           map[*sseClient]struct{}
@@ -110,7 +110,7 @@ func newApplication(c *config) (*application, error) {
 		widgetToPage:           make(map[uint64]*page),
 		sseClients:             make(map[*sseClient]struct{}),
 		imageProxyURLs:         make(map[string]imageProxyInfo),
-		todoListIDToPage:       make(map[string]*page),
+		todoListIDToPages:      make(map[string][]*page),
 		todoPerPerson:          make(map[string]bool),
 		searchAutocompleteURLs: make(map[uint64]searchAutocompleteSource),
 	}
@@ -137,6 +137,8 @@ func newApplication(c *config) (*application, error) {
 		app.PasswordEnabled = true
 		app.usernameHashToUsername = make(map[string]string)
 
+		// Unknown usernames are checked against a dummy hash of the slowest configured cost.
+		dummyCost := 0
 		for username := range config.Auth.Users {
 			user := config.Auth.Users[username]
 
@@ -165,7 +167,17 @@ func newApplication(c *config) (*application, error) {
 				user.Password = ""
 				user.PasswordHash = hashedPassword
 			}
+
+			if cost, err := bcrypt.Cost(user.PasswordHash); err == nil && cost > dummyCost {
+				dummyCost = cost
+			}
 		}
+
+		dummyPasswordHash, err := bcrypt.GenerateFromPassword([]byte("dummy"), ternary(dummyCost > 0, dummyCost, bcrypt.DefaultCost))
+		if err != nil {
+			return nil, fmt.Errorf("hashing dummy password: %v", err)
+		}
+		config.Auth.dummyPasswordHash = dummyPasswordHash
 	}
 
 	if config.Auth.OIDC != nil {
@@ -342,7 +354,7 @@ func newApplication(c *config) (*application, error) {
 				switch v := w.(type) {
 				case *todoWidget:
 					if v.Storage == "server" && v.TodoID != "" {
-						app.todoListIDToPage[v.TodoID] = page
+						app.todoListIDToPages[v.TodoID] = append(app.todoListIDToPages[v.TodoID], page)
 						if v.PerPerson {
 							app.todoPerPerson[v.TodoID] = true
 						}
@@ -468,11 +480,11 @@ func newApplication(c *config) (*application, error) {
 	}
 	app.parsedManifest = []byte(manifest)
 
-	dbPath := config.Server.DBPath
-	if dbPath == "" {
-		dbPath = filepath.Join(config.assetsPath(), "dynacat.db")
-	}
+	dbPath := config.dbPath()
 
+	if app.PasswordEnabled {
+		revokedSessions.persistTo(dbPath) // DashDen: session-revocations.go
+	}
 	pageUsage.setPath(dbPath) // DashDen: page-usage.go
 
 	if app.oidcSessions != nil {
@@ -501,7 +513,7 @@ func newApplication(c *config) (*application, error) {
 		return nil, fmt.Errorf("a to-do list with per-person needs sign-in to tell people apart")
 	}
 
-	if len(app.todoListIDToPage) > 0 {
+	if len(app.todoListIDToPages) > 0 {
 		app.todoStorage = newTodoStorage(dbPath)
 
 		if err := app.todoStorage.init(); err != nil {
@@ -888,9 +900,8 @@ func (a *application) handleWidgetContentRequest(w http.ResponseWriter, r *http.
 	page.mu.Lock()
 	defer page.mu.Unlock()
 
-	// DashDen: a placeholder's update finished while we waited for the lock.
-	now := time.Now()
-	if !takeStillLoading(widgetID) || widget.requiresUpdate(&now) {
+	takeStillLoading(widgetID) // DashDen: a placeholder's update finished while we waited for the lock.
+	if now := time.Now(); widget.requiresUpdate(&now) || widget.IsLazyLoad() {
 		widget.update(context.Background())
 	}
 	page.keepSnapshotOf(widgetID)
@@ -957,13 +968,16 @@ const todoMaxBodyBytes = 1 << 20
 
 func (a *application) authorizeTodoRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	listID := r.PathValue("listID")
-	pg, exists := a.todoListIDToPage[listID]
+	pages, exists := a.todoListIDToPages[listID]
 	if !exists {
 		a.handleNotFound(w, r)
 		return "", false
 	}
-	if a.handleAccessControl(w, r, pg, showUnauthorizedJSON) {
-		return "", false
+	// A list shared by several pages is only reachable by users allowed on all of them.
+	for _, pg := range pages {
+		if a.handleAccessControl(w, r, pg, showUnauthorizedJSON) {
+			return "", false
+		}
 	}
 	if a.todoPerPerson[listID] {
 		user := a.getAuthenticatedUser(w, r)
@@ -1171,12 +1185,15 @@ func (a *application) server() (func() error, func() error) {
 		))),
 	)
 
+	dbPath := sqliteFilePath(a.Config.dbPath())
+	dbFiles := []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal"}
+
 	if a.Config.Server.CacheDir != "" {
 		// Cached files are fetched from remote widget content and an SVG among them would
 		// otherwise run scripts on this origin when opened directly.
 		cacheHandler := sandboxedHandler(http.StripPrefix(
 			"/.cache",
-			fileServerWithCache(http.Dir(a.Config.Server.CacheDir), REMOTE_IMAGE_CACHE_DURATION),
+			a.imageCache.fileHandler(fileServerWithCache(hideFilesFS{http.Dir(a.Config.Server.CacheDir), dbFiles}, REMOTE_IMAGE_CACHE_DURATION)),
 		))
 
 		if a.RequiresAuth {
@@ -1219,8 +1236,7 @@ func (a *application) server() (func() error, func() error) {
 	assetsPath := a.Config.assetsPath()
 
 	absAssetsPath, _ := filepath.Abs(assetsPath)
-	assetsFS := fileServerWithCache(http.Dir(assetsPath), 2*time.Hour)
-	assetsHandler := http.StripPrefix("/assets/", assetsFS)
+	assetsHandler := http.StripPrefix("/assets/", fileServerWithCache(hideFilesFS{http.Dir(assetsPath), dbFiles}, 2*time.Hour))
 	if a.RequiresAuth {
 		mux.Handle("/assets/{path...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if a.handleUnauthorizedResponse(w, r, showUnauthorizedJSON) {
@@ -1251,6 +1267,7 @@ func (a *application) server() (func() error, func() error) {
 	ctx, cancelCtx := context.WithCancel(context.Background())
 	go a.sseUpdateLoop(ctx)
 	go a.prewarmWidgets()
+	go a.imageCache.runJanitor(ctx)
 	if a.oidcSessions != nil {
 		go a.oidcSessions.runSweeper(ctx, 15*time.Minute)
 	}
