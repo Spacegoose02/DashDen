@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -130,7 +131,7 @@ func (a *application) pushTodoChange(r *http.Request, storageKey string) {
 	}
 
 	listID, owner, personal := strings.Cut(storageKey, "\x1f")
-	pg, ok := a.todoListIDToPage[listID]
+	pages, ok := a.todoListIDToPages[listID]
 	if !ok {
 		return
 	}
@@ -147,7 +148,8 @@ func (a *application) pushTodoChange(r *http.Request, storageKey string) {
 	a.sseMu.RLock()
 	defer a.sseMu.RUnlock()
 	for c := range a.sseClients {
-		if !a.canUserAccessPage(c.user, pg) {
+		// Same rule as authorizeTodoRequest: allowed on every page with the list.
+		if slices.ContainsFunc(pages, func(pg *page) bool { return !a.canUserAccessPage(c.user, pg) }) {
 			continue
 		}
 		if personal && (c.user == nil || c.user.Username != owner) {

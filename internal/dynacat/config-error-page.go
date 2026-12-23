@@ -150,7 +150,7 @@ func configErrorPageAddr(contents []byte) string {
 // waitForReadableConfig reads the config and its includes, and while that
 // fails (a missing include, a file that can't be read) shows the problem
 // page and tries again.
-func waitForReadableConfig(configPath string) ([]byte, map[string]struct{}, error) {
+func waitForReadableConfig(ctx context.Context, configPath string) ([]byte, map[string]struct{}, error) {
 	for {
 		contents, includes, err := parseYAMLIncludes(configPath)
 		if err == nil {
@@ -161,6 +161,10 @@ func waitForReadableConfig(configPath string) ([]byte, map[string]struct{}, erro
 		slog.Error("Config can't be read", "error", err)
 		raw, _ := os.ReadFile(configPath)
 		showConfigErrorPage(raw, err)
-		time.Sleep(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
 	}
 }

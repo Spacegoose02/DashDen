@@ -11,7 +11,7 @@ func TestPushTodoChangeReachesOnlyTheOwnerOfAPersonalList(t *testing.T) {
 	a := &application{
 		DynamicUpdateEnabled: true,
 		RequiresAuth:         true,
-		todoListIDToPage:     map[string]*page{"chores": pg},
+		todoListIDToPages:    map[string][]*page{"chores": {pg}},
 		sseClients:           map[*sseClient]struct{}{},
 	}
 	alice := &sseClient{ch: make(chan string, 1), user: &authenticatedUser{Username: "alice"}}

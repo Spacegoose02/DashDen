@@ -285,7 +285,7 @@ func (widget *denAppWidget) update(ctx context.Context) {
 			})
 			for i := range res.Players {
 				if res.Players[i].Cover != "" && widget.Providers != nil {
-					res.Players[i].Cover = widget.Providers.SecureImageURL(ctx, res.Players[i].Cover, widget.AllowInsecure)
+					res.Players[i].Cover = widget.Providers.SecureImageURL(ctx, res.Players[i].Cover, widget.AllowInsecure, true)
 				} else {
 					res.Players[i].Cover = ""
 				}

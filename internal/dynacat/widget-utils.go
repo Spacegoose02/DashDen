@@ -1,30 +1,60 @@
 package dynacat
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	stdhtml "html"
 	"html/template"
 	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"os"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/http/httpproxy"
+	"golang.org/x/net/idna"
 )
 
 var imgSrcPattern = regexp.MustCompile(`(?i)<img([^>]*)\ssrc="([^"]*)"([^>]*)>`)
 
-func rewriteImgSrcs(ctx context.Context, html template.HTML, providers *widgetProviders) template.HTML {
+// Stops at parentheses so a Markdown destination like (http://host) doesn't capture the closing one.
+var literalURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>{}()]+`)
+
+// Hosts of absolute URLs the admin wrote literally, so templated parts can't introduce new ones.
+func literalURLHosts(text string) []string {
+	var hosts []string
+	for _, rawURL := range literalURLPattern.FindAllString(text, -1) {
+		if parsed, err := url.Parse(rawURL); err == nil && parsed.Host != "" {
+			hosts = append(hosts, parsed.Host)
+		}
+	}
+	return hosts
+}
+
+// Public hosts keep the public-only client, which re-checks redirects and dialed addresses.
+func privateImageAllowed(rawURL string, hosts []string) bool {
+	parsed, err := url.Parse(rawURL)
+	return err == nil && parsed.Host != "" &&
+		slices.ContainsFunc(hosts, func(host string) bool { return strings.EqualFold(host, parsed.Host) }) &&
+		validatePublicFetchURL(rawURL) != nil
+}
+
+// Widgets that render only once should pass themselves as pinOwner, since nothing refreshes their images' last use.
+// Images on privateHosts may resolve to internal addresses, every other src must be public.
+func rewriteImgSrcs(ctx context.Context, html template.HTML, providers *widgetProviders, pinOwner any, privateHosts []string) template.HTML {
 	if providers == nil {
 		return html
 	}
@@ -33,15 +63,40 @@ func rewriteImgSrcs(ctx context.Context, html template.HTML, providers *widgetPr
 		if len(parts) < 4 {
 			return match
 		}
-		originalSrc := parts[2]
-		newSrc := providers.SecureImageURL(ctx, originalSrc, false)
+		originalSrc := stdhtml.UnescapeString(parts[2])
+		allowPrivate := privateImageAllowed(originalSrc, privateHosts)
+		newSrc := providers.SecureImageURLWithMaxAge(ctx, originalSrc, false, allowPrivate, 0, pinOwner)
 		if newSrc == originalSrc {
 			return match
 		}
-		fallback := ` data-fallback-src="` + strings.ReplaceAll(originalSrc, `"`, `&quot;`) + `"`
+		fallback := ""
+		if allowPrivate || validatePublicFetchURL(originalSrc) == nil {
+			fallback = ` data-fallback-src="` + parts[2] + `"`
+		}
 		return "<img" + parts[1] + ` src="` + newSrc + `"` + parts[3] + fallback + ">"
 	})
 	return template.HTML(result)
+}
+
+// Remote feeds pick their own link schemes and templates render links through safeURL, so anything but http(s) is dropped.
+func httpURLOrEmpty(rawURL string) string {
+	if parsed, err := url.Parse(rawURL); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+		return rawURL
+	}
+	return ""
+}
+
+// Keeps relative paths and app schemes, trimming like browsers do so " javascript:" can't sneak past.
+func linkURLOrEmpty(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimFunc(rawURL, func(r rune) bool { return r <= ' ' }))
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "javascript", "data", "vbscript":
+		return ""
+	}
+	return rawURL
 }
 
 var (
@@ -94,54 +149,100 @@ func checkPublicRedirect(req *http.Request, via []*http.Request) error {
 	return validatePublicFetchURL(req.URL.String())
 }
 
-func newPublicOnlyHTTPClient(base *http.Client) *http.Client {
+// The host:port a private client may dial without the address check, carried on the request context.
+type privateAuthorityKey struct{}
+
+// Converts the hostname to ASCII like net/http does before dialing, so it matches the dialed address.
+func urlAuthority(u *url.URL) string {
+	host := u.Hostname()
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	return net.JoinHostPort(strings.ToLower(host), cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme]))
+}
+
+func withPrivateAuthority(req *http.Request) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), privateAuthorityKey{}, urlAuthority(req.URL)))
+}
+
+// Private access only covers the host:port first requested, so a hop anywhere else must be public.
+func checkPrivateRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) < 10 && urlAuthority(req.URL) == urlAuthority(via[0].URL) {
+		return nil
+	}
+	return checkPublicRedirect(req, via)
+}
+
+// Keep-alives are off so a connection dialed for one authorized host is never reused unchecked.
+func newPrivateHTTPClient(insecure bool) *http.Client {
+	client := newPublicOnlyHTTPClient(insecure)
+	client.Transport.(*http.Transport).DisableKeepAlives = true
+	client.CheckRedirect = checkPrivateRedirect
+	return client
+}
+
+var privateHTTPClient = newPrivateHTTPClient(false)
+
+var privateInsecureHTTPClient = newPrivateHTTPClient(true)
+
+// A configured proxy resolves upstreams itself, so only dials to the proxy skip the address check while NO_PROXY hosts keep it.
+// Read on first dial like http.ProxyFromEnvironment, so proxies loaded from --env-file are included.
+var outboundProxyAddrs = sync.OnceValue(func() map[string]bool {
+	cfg := httpproxy.FromEnvironment()
+	defaultPorts := map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}
+	addrs := map[string]bool{}
+	for _, raw := range []string{cfg.HTTPProxy, cfg.HTTPSProxy} {
+		if raw != "" && !strings.Contains(raw, "://") {
+			raw = "http://" + raw
+		}
+		if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
+			addrs[net.JoinHostPort(parsed.Hostname(), cmp.Or(parsed.Port(), defaultPorts[parsed.Scheme]))] = true
+		}
+	}
+	return addrs
+})
+
+// Checks the address actually dialed, so a host that re-resolves to a private address after validation is still refused.
+func rejectDisallowedDial(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if isDisallowedIP(net.ParseIP(host)) {
+		return fmt.Errorf("dialing disallowed address %s", host)
+	}
+	return nil
+}
+
+func newPublicOnlyHTTPClient(insecure bool) *http.Client {
+	plainDialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	checkedDialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: rejectDisallowedDial}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		authorized, _ := ctx.Value(privateAuthorityKey{}).(string)
+		trusted := outboundProxyAddrs()[addr] || (authorized != "" && strings.EqualFold(authorized, addr))
+		return ternary(trusted, plainDialer, checkedDialer).DialContext(ctx, network, addr)
+	}
+
+	transport := &http.Transport{
+		MaxIdleConnsPerHost: 10,
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         dial,
+		ForceAttemptHTTP2:   true,
+	}
+	if insecure {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+
 	return &http.Client{
-		Transport:     publicOnlyTransport(base.Transport),
+		Transport:     transport,
 		Timeout:       defaultClientTimeout,
 		CheckRedirect: checkPublicRedirect,
 	}
 }
 
-// publicOnlyTransport checks the address actually dialed, so a hostname can't
-// pass validatePublicFetchURL and then resolve somewhere private (DNS
-// rebinding). With an outbound proxy configured the dial goes to the proxy, so
-// only the address check before the request applies.
-func publicOnlyTransport(base http.RoundTripper) http.RoundTripper {
-	t, ok := base.(*http.Transport)
-	if !ok || outboundProxyConfigured() {
-		return base
-	}
-	t = t.Clone()
-	dialer := &net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			if isDisallowedIP(net.ParseIP(host)) {
-				return fmt.Errorf("refusing to connect to private address %s", host)
-			}
-			return nil
-		},
-	}
-	t.DialContext = dialer.DialContext
-	return t
-}
+var publicOnlyHTTPClient = newPublicOnlyHTTPClient(false)
 
-func outboundProxyConfigured() bool {
-	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
-		if os.Getenv(name) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-var publicOnlyHTTPClient = newPublicOnlyHTTPClient(defaultHTTPClient)
-
-var publicOnlyInsecureHTTPClient = newPublicOnlyHTTPClient(defaultInsecureHTTPClient)
+var publicOnlyInsecureHTTPClient = newPublicOnlyHTTPClient(true)
 
 type requestDoer interface {
 	Do(*http.Request) (*http.Response, error)

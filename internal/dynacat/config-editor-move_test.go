@@ -46,7 +46,7 @@ func TestMoveWidgetKeepsNeighboursWithIncludes(t *testing.T) {
 			docs.pagePath = filepath.Clean(page)
 
 			m := editorMutation{Op: "moveWidget", Path: tc.from, ToPath: tc.to}
-			if err := mutateColumns(doc.Content[0], m, docs); err != nil {
+			if err := mutateColumns(doc.Content[0], nil, m, docs); err != nil {
 				t.Fatal(err)
 			}
 
@@ -79,7 +79,7 @@ func TestMoveWidgetInlineOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := editorMutation{Op: "moveWidget", Path: tc.from, ToPath: tc.to}
-		if err := mutateColumns(doc.Content[0], m, newEditorDocs()); err != nil {
+		if err := mutateColumns(doc.Content[0], nil, m, newEditorDocs()); err != nil {
 			t.Fatal(err)
 		}
 		var got []string

@@ -32,8 +32,14 @@ func (c *imageCache) cachedImageURL(rawURL string) (string, bool) {
 	}
 	existing, found := c.findExistingFile(hashString(rawURL), parsed.Path)
 	if !found {
+		existing, found = c.findPublicCopy(rawURL, parsed.Path)
+	}
+	if !found {
 		return "", false
 	}
+	// Icons are looked up once per config load, so the clean-up has to leave
+	// them alone for as long as this cache is in use.
+	c.pin(c, existing)
 	return c.publicURL(existing), true
 }
 

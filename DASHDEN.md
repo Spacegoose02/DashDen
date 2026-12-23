@@ -2,7 +2,7 @@
 
 DashDen is a family fork of [Dynacat](https://github.com/Panonim/dynacat). This file lists what DashDen changes, where, and what to watch for when bringing in upstream changes. Keep it up to date when a change touches an upstream file.
 
-- **Forked from:** `Panonim/dynacat` at `86eccbe` ("Fixed windows deployment").
+- **Forked from:** `Panonim/dynacat` at `86eccbe` ("Fixed windows deployment"), merged up to `07781b5` (3.0.4) in December 2026.
 - **Go module path:** still `github.com/Panonim/dynacat`, on purpose, so upstream patches apply without rewriting imports.
 - **Keeping up:** `.github/workflows/upstream-watch.yml` runs every Monday and keeps one issue (label `upstream-watch`) listing upstream commits DashDen doesn't have yet. Nothing merges automatically. Cherry-pick what you want, and put the SHA of anything you skip in `.github/upstream-ignore.txt`.
 
@@ -44,6 +44,7 @@ New behaviour goes in **new files**. An upstream file only gets a short hook tha
 | Shared database waits instead of failing with "database is locked" | `sqlite-open.go` | |
 | To-do lists merge changes from several screens, keep retrying a save that failed, and are never replaced by a screen that couldn't load them | `todo-sync.go`, `static/js/todo.js` | |
 | A service that hangs doesn't hold up other widgets, other pages or the page itself | `page-snapshot.go` | |
+| Signing out cancels a password session for good, copies of the cookie included, also after a restart | `session-revocations.go` | `authentication.md` |
 | Tests run on every pull request and before an image is published | `.github/workflows/test.yml` | |
 | Undo in the editor right after a change | `editor-undo.go` | |
 | Built-in themes and theme styles (glass, neon, kids and more) | `theme-styles.go`, `static/css/theme-styles.css` | `themes.md` |
@@ -65,14 +66,16 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | `config-editor.go` | `UserAllowedToEdit` returns `user.IsAdmin()` once the household has an admin; `widgetSlot` gains `shared`/`sharedCount`; includes with `with:` become shared slots; edit, remove and move call `checkSharedSlot` | Re-apply the four hooks |
 | `cli.go` | `check` and `config:check` run the config check | Small |
 | `auth.go` | `authenticatedUser` gains `Name`, `Email`, `IsProxy`, `member` and `DisplayName()`; `getAuthenticatedUser` wraps the result in `withHousehold` and tries the proxy headers | The upstream function body becomes `getSignedInUser`; re-apply the wrapper |
+| `auth.go` (sessions) | "Stay signed in" flag and period in the token; `userWithPassword` ignores capitals and returns the configured name; revoked tokens are kept by hash for the longer period and saved through `revokedSessions`; tokens without a nonce still work once | Keep `verifySessionTokenFor` and the hashing |
+| `auth_oidc.go` (taken usernames) | `oidcUsernameTaken` lets someone with a household profile use both password and OIDC | Keep the household check |
 | `dynacat.go` | Settings, people, apps and themes routes; `user.credential` set next to `usernameHash`; `widgetAccessByID` filled by `registerWidget`; `userPrefs`, `noticeStorage`, `todoPerPerson`; per-person keys in `authorizeTodoRequest`; seasonal and profile theme in `populateTemplateRequestData` | The biggest risk. Re-apply route blocks and fields by hand; run `go test ./...` |
-| `main.go` | Shows `showConfigErrorPage` instead of exiting on a bad startup config, `waitForReadableConfig`; no v0.7 notice or glance.yml fallback; loads secrets saved from Settings before the config; `requestConfigReload` and a reload mutex; `config:validate` runs `checkConfigFile`; reloads record errors and warnings in `currentConfigHealth` | Keep the secrets load ahead of config parsing and the health calls in `onChange` |
+| `main.go` | Shows `showConfigErrorPage` instead of exiting on a bad startup config, `waitForReadableConfig`; no v0.7 notice or glance.yml fallback; loads secrets saved from Settings before the config; `requestConfigReload` and a reload mutex; `waitForReadableConfig` stops on SIGTERM; `config:validate` runs `checkConfigFile`; reloads record errors and warnings in `currentConfigHealth` | Keep the secrets load ahead of config parsing and the health calls in `onChange` |
 | `theme.go` | Theme lookups go through `themeByKey` (presets, seasonal, "default"); saves the choice to the person's profile; `name`, `style` and `wallpaper` fields and `StyleCSS`; kids start on `kidsDefaultTheme` | Keep `themeByKey` as the single lookup |
 | `api.go` | `apiPageWidgetViews` takes the user and drops widgets they can't see | Keep the `user` parameter |
 | `sse.go` | Broadcasts carry the widget ID so limited widgets aren't sent to others; `sseHello` greets each connection with the server start time | Keep the widget ID argument and the hello |
 | `config-editor.go` | `unescapeEmoji` when writing YAML so emoji stay readable | Keep the call in `marshalDocument` |
 | `editor-http.go` | Dynawidgets `owner` query parameter; a save answers with `X-DashDen-Undo` | Small |
-| `widget-dynawidgets.go` | `owner` option and `DYNAWIDGETS_OWNER`, repo keys as `owner~branch` | Re-apply if upstream reworks repo keys |
+| `widget-dynawidgets.go` | `owner` option and `DYNAWIDGETS_OWNER`, repo keys as `owner~branch`; `dynawidgetsDownloadTemplate` takes the repo key and only allows that owner's repository | Re-apply if upstream reworks repo keys |
 | `widget.go` | `case` lines for `den-app`, `den-now`, `notice-board`, `news-coverage`; `widgetAccess` inline in `widgetBase`; `Tile` field | Small |
 | `widget-container.go` | `checkNestedWidgetAccess` for groups and split columns | Small |
 | `widget-search.go` | Widgets limited to some people stay out of search | Small |
@@ -85,7 +88,7 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | `templates/page.html` | Kiosk script, den-app script, nav-overflow, pwa and bento scripts, Wide view button, settings link, avatar and display name in the nav, DashDen logo, config problems banner | Small, but spread through the header |
 | `templates/footer.html`, `templates/widget-base.html`, `templates/first-run-setup.html` | DashDen name and links | Keep ours |
 | `dynacat.go` (defaults) | Default app name, favicon and app icon are DashDen's | Keep ours |
-| `dynacat.go` (pages) | `handlePageContentRequest` uses `updateWidgetsWithin` and unlocks the page when updates finish; `handleWidgetContentRequest` skips the update for a widget that just finished as a placeholder; `templateData.lateWidgets`; `pageUsage.setPath` and `pageUsage.record` | Re-apply if upstream changes page rendering |
+| `dynacat.go` (pages) | `handlePageContentRequest` uses `updateWidgetsWithin` and unlocks the page when updates finish; `handleWidgetContentRequest` forgets that a widget went out as a placeholder (`takeStillLoading`); `templateData.lateWidgets`; `pageUsage.setPath` and `pageUsage.record` | Re-apply if upstream changes page rendering |
 | `dynacat.go` (live updates) | `handleWidgetActionRequest` records the status and calls `pushAfterWidgetAction`; `handleTodoSave` calls `pushTodoChange`; the `/sw.js` route via `registerPWARoutes`; the `POST /api/editor/undo` route | Four lines |
 | `notice-storage.go`, `todo-storage.go`, `user-prefs.go` | Open the database with `openSQLite` | One call each |
 | `static/js/todo.js` | Server lists are saved with `syncWithServer` (what changed, not the whole list), retried until saved and reloaded on `dashden:todo-changed` | Re-apply if upstream rewrites server storage |
@@ -94,7 +97,7 @@ These are where upstream merges can conflict. Paths are under `internal/dynacat/
 | `dynacat.go`, `config.go` (snapshots) | `page.snapshot`; `lockWithin`, `fromSnapshot` and `keepSnapshotOf` in the page, widget content and action handlers; the `/api/todo/{listID}/sync` route | Re-apply if upstream changes page rendering |
 | `config-fields.go` | `customIconField.cacheURL` calls `cachedIconURL` instead of downloading | One call |
 | `image_cache.go` | `IsBuildingCache` leaves background icon downloads out | One line |
-| `image_cache.go` (downloads) | Downloads use `imageCacheClient` (15 s instead of 5 s) | One line |
+| `image_cache.go` (downloads) | Downloads use `imageCacheClient` (15 s instead of 5 s); `cacheFile` also finds copies the proxy kept (`findPublicCopy`); `pin` is its own method so `cachedIconURL` can use it | Small |
 | `sse.go` (image proxy) | `handleImageProxyRequest` hands the fetch to `serveProxiedImage` after its checks | Keep the auth and `validatePublicFetchURL` checks ahead of the call |
 | `widget.go` (image proxy) | `SecureImageURLWithMaxAge` adds `imageProxyURLVersion` to proxy addresses | One line |
 | `templates/page.html` (thumbnails) | `thumbnail-fallback.js` script | One line |

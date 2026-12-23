@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var editorConfigWarnOnce, editorLoginNoticeOnce sync.Once
+var editorConfigWarnOnce sync.Once
 
 // editorEnabledFromEnv reports whether the web UI editor is available at all.
 func editorEnabledFromEnv() bool {
@@ -54,11 +55,6 @@ func (a *application) setupEditorLoginRequirement() {
 	}
 
 	a.EditorRequiresLogin = required
-	if !set && strings.TrimPrefix(buildVersion, "v") == "3.0.2" {
-		editorLoginNoticeOnce.Do(func() {
-			slog.Warn("Since 3.0.2 the web UI editor is only available to logged in users, set EDITOR_REQUIRE_LOGIN=false to allow anonymous visitors to edit")
-		})
-	}
 }
 
 func warnAboutIgnoredEditorConfig(c *config) {
@@ -139,6 +135,7 @@ type editorWidgetView struct {
 type editorMutation struct {
 	Op         string            `json:"op"`
 	Page       int               `json:"page"`
+	ToPage     int               `json:"toPage"`
 	Column     int               `json:"column"`
 	Index      int               `json:"index"`
 	Path       []int             `json:"path"`
@@ -295,20 +292,18 @@ func (a *application) buildEditorConfigView(user *authenticatedUser) (editorConf
 	for i, slot := range slots {
 		configPage := a.configPageForSlot(slot, i)
 
-		// Positions have to line up with the page indices mutations are addressed by, so a
-		// page the user cannot see is emitted as an empty slot rather than skipped.
-		if configPage != nil && !a.canUserAccessPage(user, configPage) {
+		// Slots keep their positions for mutation indices, and ones that aren't editable or don't
+		// match a loaded page (mutations reject those too) stay empty so raw values never leak.
+		if configPage == nil || !a.EditingAllowedForPage(user, configPage) {
 			view.Pages = append(view.Pages, editorPageView{Options: map[string]string{}})
 			continue
 		}
 
 		pv := pageNodeToView(slot.node, slot.path, docs)
-		if configPage != nil {
-			pv.Slug = configPage.Slug
-			pv.Title = configPage.Title
-			if configPage.PageBackground == "" {
-				pv.InheritedBackground = a.globalBackground
-			}
+		pv.Slug = configPage.Slug
+		pv.Title = configPage.Title
+		if configPage.PageBackground == "" {
+			pv.InheritedBackground = a.globalBackground
 		}
 		view.Pages = append(view.Pages, pv)
 	}
@@ -455,19 +450,8 @@ func (a *application) applyEditorMutation(user *authenticatedUser, m editorMutat
 			return &editorDisabledError{}
 		}
 	default:
-		slots := expandPageSlots(mainDoc, mainPath, docs)
-		if !validIndex(slots, m.Page) {
-			return fmt.Errorf("page %d out of range", m.Page)
-		}
-		slot = slots[m.Page]
-		if slot.doc == nil {
-			return fmt.Errorf("page %d could not be read from %s", m.Page, slot.path)
-		}
-
-		// Matched by name, so an index can only ever authorise the page it actually points at.
-		configPage := a.configPageForSlot(slot, m.Page)
-		if configPage == nil || !a.EditingAllowedForPage(user, configPage) {
-			return &editorDisabledError{}
+		if slot, err = a.editablePageSlot(user, mainDoc, mainPath, docs, m.Page); err != nil {
+			return err
 		}
 	}
 
@@ -482,10 +466,12 @@ func (a *application) applyEditorMutation(user *authenticatedUser, m editorMutat
 	if m.Op == "editStyling" {
 		root := documentRoot(mainDoc)
 		if m.PresetKey != "" {
-			applyThemePreset(root, m.PresetKey, m.Theme)
-		} else {
-			applyStylingSection(root, "theme", m.Theme)
-			applyStylingSection(root, "branding", m.Branding)
+			err = applyThemePreset(root, m.PresetKey, m.Theme)
+		} else if err = applyStylingSection(root, "theme", m.Theme); err == nil {
+			err = applyStylingSection(root, "branding", m.Branding)
+		}
+		if err != nil {
+			return err
 		}
 		return a.writeDocument(mainPath, mainDoc)
 	}
@@ -517,21 +503,67 @@ func (a *application) applyEditorMutation(user *authenticatedUser, m editorMutat
 		return a.removePageSlot(slot)
 	}
 
-	columns := getMappingValue(slot.node, "columns")
-	if columns == nil || (columns.Kind != yaml.SequenceNode && columns.Kind != yaml.MappingNode) {
-		return fmt.Errorf("page %d has no columns", m.Page)
+	columns, err := pageColumns(slot, m.Page)
+	if err != nil {
+		return err
 	}
-
-	docs.track(slot.path, slot.doc)
+	docs.trackPage(slot)
 	docs.pagePath = filepath.Clean(slot.path)
 
-	if err := mutateColumns(columns, m, docs); err != nil {
+	var dstColSlots []widgetSlot
+	var dstNode *yaml.Node
+	if m.Op == "moveWidgetToPage" {
+		dst, err := a.editablePageSlot(user, mainDoc, mainPath, docs, m.ToPage)
+		if err != nil {
+			return err
+		}
+		dstColumns, err := pageColumns(dst, m.ToPage)
+		if err != nil {
+			return err
+		}
+		docs.trackPage(dst)
+		dstNode = dst.node
+		dstColSlots = expandWidgetSlots(dstColumns, filepath.Clean(dst.path), docs, 0)
+		// Lands at the bottom of the first full column, the user arranges it from that page.
+		m.ToPath = []int{max(0, slices.IndexFunc(dstColSlots, func(s widgetSlot) bool {
+			return scalarValue(getMappingValue(s.node, "size")) == "full"
+		})), math.MaxInt}
+	}
+
+	if err := mutateColumns(columns, dstColSlots, m, docs); err != nil {
 		return err
 	}
 
 	setBlockStyleDeep(slot.node)
+	setBlockStyleDeep(dstNode)
 
 	return a.writeEditorDocs(docs)
+}
+
+func pageColumns(slot pageSlot, index int) (*yaml.Node, error) {
+	columns := getMappingValue(slot.node, "columns")
+	if columns == nil || (columns.Kind != yaml.SequenceNode && columns.Kind != yaml.MappingNode) {
+		return nil, fmt.Errorf("page %d has no columns", index)
+	}
+	return columns, nil
+}
+
+func (a *application) editablePageSlot(user *authenticatedUser, mainDoc *yaml.Node, mainPath string, docs *editorDocs, index int) (pageSlot, error) {
+	slots := expandPageSlots(mainDoc, mainPath, docs)
+	if !validIndex(slots, index) {
+		return pageSlot{}, fmt.Errorf("page %d out of range", index)
+	}
+	slot := slots[index]
+	if slot.doc == nil {
+		return pageSlot{}, fmt.Errorf("page %d could not be read from %s", index, slot.path)
+	}
+
+	// Matched by name, so an index can only ever authorise the page it actually points at.
+	configPage := a.configPageForSlot(slot, index)
+	if configPage == nil || !a.EditingAllowedForPage(user, configPage) {
+		return pageSlot{}, &editorDisabledError{}
+	}
+	return slot, nil
 }
 
 func setBlockStyleDeep(n *yaml.Node) {
@@ -546,13 +578,21 @@ func setBlockStyleDeep(n *yaml.Node) {
 	}
 }
 
-func mutateColumns(columns *yaml.Node, m editorMutation, docs *editorDocs) error {
+// dstColSlots holds the columns of the page a widget moves to, nil means the same page.
+func mutateColumns(columns *yaml.Node, dstColSlots []widgetSlot, m editorMutation, docs *editorDocs) error {
 	colSlots := expandWidgetSlots(columns, docs.pagePath, docs, 0)
+	if dstColSlots == nil {
+		dstColSlots = colSlots
+	}
 
 	switch m.Op {
 	case "addColumn":
+		size := orDefault(m.Size, "full")
+		if size != "small" && size != "full" {
+			return fmt.Errorf("invalid column size %q", size)
+		}
 		col := newMappingNode()
-		addPair(col, "size", scalarNode(orDefault(m.Size, "full")))
+		addPair(col, "size", scalarNode(size))
 		addPair(col, "widgets", sequenceNode())
 
 		seq, at := widgetInsertPoint(colSlots, columns, m.Index)
@@ -613,6 +653,13 @@ func mutateColumns(columns *yaml.Node, m editorMutation, docs *editorDocs) error
 		if err := editWidgetNode(slots[index].node, m.Fields, m.RawFields); err != nil {
 			return err
 		}
+	case "duplicateWidget":
+		if !validIndex(slots, index) {
+			return fmt.Errorf("widget index out of range")
+		}
+		seq, at := widgetInsertPoint(slots, widgets, index+1)
+		clone := cloneWidget(slots[index], filepath.Dir(docs.ownerOf(seq)), docs)
+		seq.Content = insertNode(seq.Content, at, clone)
 	case "removeWidget":
 		if !validIndex(slots, index) {
 			return fmt.Errorf("widget index out of range")
@@ -623,7 +670,7 @@ func mutateColumns(columns *yaml.Node, m editorMutation, docs *editorDocs) error
 		slot := slots[index]
 		slot.seq.Content = removeNode(slot.seq.Content, slot.index)
 		pruneEmptyInclude(slot)
-	case "moveWidget":
+	case "moveWidget", "moveWidgetToPage":
 		if isIntPrefix(m.Path, m.ToPath) {
 			return fmt.Errorf("cannot move a container into itself")
 		}
@@ -634,7 +681,7 @@ func mutateColumns(columns *yaml.Node, m editorMutation, docs *editorDocs) error
 			return err
 		}
 		slot := slots[index]
-		dstWidgets, dstOwner, err := resolveWidgets(colSlots, m.ToPath, docs)
+		dstWidgets, dstOwner, err := resolveWidgets(dstColSlots, m.ToPath, docs)
 		if err != nil {
 			return err
 		}
@@ -652,6 +699,7 @@ func mutateColumns(columns *yaml.Node, m editorMutation, docs *editorDocs) error
 			anchor = dstSeq.Content[dstIndex]
 		}
 
+		rebaseIncludes(slot.node, filepath.Dir(slot.ownerPath), filepath.Dir(docs.ownerOf(dstSeq)))
 		slot.seq.Content = removeNode(slot.seq.Content, slot.index)
 		pruneEmptyInclude(slot)
 
@@ -762,7 +810,7 @@ func applyPageFields(pageNode *yaml.Node, fields map[string]any) error {
 			continue
 		}
 		node := valueNode(v)
-		if err := rejectIncludeDirective(k, node); err != nil {
+		if err := sanitizeEditorValue(k, getMappingValue(pageNode, k), node); err != nil {
 			return err
 		}
 		setPageMappingKey(pageNode, k, node)
@@ -780,6 +828,72 @@ func rejectIncludeDirective(key string, node *yaml.Node) error {
 	}
 
 	return nil
+}
+
+// Keys are written raw and expand on load like values, so client-supplied ones can't hold ${...} refs.
+func rejectVariableKey(key string) error {
+	if strings.Contains(key, "${") {
+		return fmt.Errorf("key %q must not contain ${", key)
+	}
+	return nil
+}
+
+// Only typed refs like ${secret:x} and ${readFileFromEnv:x}, plain ${VAR} refs to .env variables stay allowed.
+var editorConfigVariablePattern = regexp.MustCompile(`\\?\$\{(?:` + configVarTypeSecret + `|` + configVarTypeFileFromEnv + `):[a-zA-Z0-9_-]+\}`)
+
+// Rejects includes and escapes typed ${...} refs in new or changed scalars, since they expand on reload and would leak secrets and files.
+func sanitizeEditorValue(key string, old, value *yaml.Node) error {
+	if err := rejectVariableKey(key); err != nil {
+		return err
+	}
+	if err := rejectIncludeDirective(key, value); err != nil {
+		return err
+	}
+
+	kept := map[string]bool{}
+	for _, n := range nodeTree(old, nil) {
+		kept[n.Value] = true
+	}
+
+	for _, n := range nodeTree(value, nil) {
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i < len(n.Content); i += 2 {
+				if k := n.Content[i].Value; !kept[k] {
+					if err := rejectVariableKey(k); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		refs := editorConfigVariablePattern.FindAllString(n.Value, -1)
+		if len(refs) == 0 {
+			continue
+		}
+		if !kept[n.Value] {
+			n.Value = editorConfigVariablePattern.ReplaceAllStringFunc(n.Value, func(ref string) string {
+				return ternary(ref[0] == '\\', ref, `\`+ref)
+			})
+			refs = editorConfigVariablePattern.FindAllString(n.Value, -1)
+		}
+		// Double quotes would write the backslash as \\, which the expander turns into the invalid escape \$, and the emitter picks them itself for tabs and line breaks unless the scalar is literal.
+		breaks := strings.ContainsAny(n.Value, "\t\n")
+		if (breaks || n.Style&yaml.DoubleQuotedStyle != 0) && slices.ContainsFunc(refs, func(ref string) bool { return ref[0] == '\\' }) {
+			n.Style = n.Style&^(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.FoldedStyle) | ternary(breaks, yaml.LiteralStyle, yaml.SingleQuotedStyle)
+		}
+	}
+
+	return nil
+}
+
+func nodeTree(n *yaml.Node, out []*yaml.Node) []*yaml.Node {
+	if n == nil {
+		return out
+	}
+	out = append(out, n)
+	for _, c := range n.Content {
+		out = nodeTree(c, out)
+	}
+	return out
 }
 
 func setPageMappingKey(m *yaml.Node, key string, value *yaml.Node) {
@@ -802,7 +916,7 @@ func setPageMappingKey(m *yaml.Node, key string, value *yaml.Node) {
 	addPair(m, key, value)
 }
 
-func newPageMapping(m editorMutation) *yaml.Node {
+func newPageMapping(m editorMutation) (*yaml.Node, error) {
 	page := newMappingNode()
 	addPair(page, "name", scalarNode(orDefault(m.Title, "New Page")))
 
@@ -818,7 +932,7 @@ func newPageMapping(m editorMutation) *yaml.Node {
 		columns.Content = append(columns.Content, col)
 	}
 	addPair(page, "columns", columns)
-	return page
+	return page, sanitizeEditorValue("name", nil, page)
 }
 
 func separatePageFilesEnabled() bool {
@@ -871,7 +985,10 @@ func (a *application) addPageInline(mainDoc *yaml.Node, mainPath string, m edito
 		return fmt.Errorf("pages must be a list to hold a page written into the main config")
 	}
 
-	page := newPageMapping(m)
+	page, err := newPageMapping(m)
+	if err != nil {
+		return err
+	}
 	setBlockStyleDeep(page)
 	pages.Content = append(pages.Content, page)
 
@@ -892,7 +1009,10 @@ func (a *application) addPageFile(mainDoc *yaml.Node, mainPath string, m editorM
 	file := uniquePageFileName(dir, orDefault(m.Title, "New Page"))
 	pagePath := filepath.Join(dir, file)
 
-	page := newPageMapping(m)
+	page, err := newPageMapping(m)
+	if err != nil {
+		return err
+	}
 	setBlockStyleDeep(page)
 	pageDoc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{
 		{Kind: yaml.SequenceNode, Content: []*yaml.Node{page}},
@@ -1083,7 +1203,7 @@ func (a *application) writeEditorDocs(docs *editorDocs) error {
 		if root.Kind == 0 {
 			continue
 		}
-		if path != docs.pagePath {
+		if _, isPage := docs.pageFiles[path]; !isPage {
 			setBlockStyleDeep(root)
 		}
 
@@ -1140,14 +1260,22 @@ type editorDocs struct {
 	// Documents writeEditorDocs may save, so files opened only to enumerate pages are never rewritten.
 	write    map[string]struct{}
 	pagePath string
+	// Files holding an edited page, only that page's node is restyled there instead of the whole file.
+	pageFiles map[string]struct{}
 }
 
 func newEditorDocs() *editorDocs {
 	return &editorDocs{
-		docs:     map[string]*yaml.Node{},
-		original: map[string][]byte{},
-		write:    map[string]struct{}{},
+		docs:      map[string]*yaml.Node{},
+		original:  map[string][]byte{},
+		write:     map[string]struct{}{},
+		pageFiles: map[string]struct{}{},
 	}
+}
+
+func (d *editorDocs) trackPage(slot pageSlot) {
+	d.track(slot.path, slot.doc)
+	d.pageFiles[filepath.Clean(slot.path)] = struct{}{}
 }
 
 func (d *editorDocs) track(path string, doc *yaml.Node) {
@@ -1550,8 +1678,12 @@ func buildWidgetNode(widgetType string, fields map[string]any, rawFields map[str
 	if widgetType == "" {
 		return nil, fmt.Errorf("widget type is required")
 	}
+	typeNode := scalarNode(widgetType)
+	if err := sanitizeEditorValue("type", nil, typeNode); err != nil {
+		return nil, err
+	}
 	node := newMappingNode()
-	addPair(node, "type", scalarNode(widgetType))
+	addPair(node, "type", typeNode)
 	return node, applyFieldsToNode(node, fields, rawFields)
 }
 
@@ -1566,7 +1698,7 @@ func applyFieldsToNode(node *yaml.Node, fields map[string]any, rawFields map[str
 			continue
 		}
 		value := valueNode(fields[k])
-		if err := rejectIncludeDirective(k, value); err != nil {
+		if err := sanitizeEditorValue(k, getMappingValue(node, k), value); err != nil {
 			return err
 		}
 		setMappingKey(node, k, value)
@@ -1581,7 +1713,7 @@ func applyFieldsToNode(node *yaml.Node, fields map[string]any, rawFields map[str
 		if err != nil {
 			return fmt.Errorf("field %s: %w", k, err)
 		}
-		if err := rejectIncludeDirective(k, parsed); err != nil {
+		if err := sanitizeEditorValue(k, getMappingValue(node, k), parsed); err != nil {
 			return err
 		}
 		setMappingKey(node, k, parsed)
@@ -1590,9 +1722,9 @@ func applyFieldsToNode(node *yaml.Node, fields map[string]any, rawFields map[str
 	return nil
 }
 
-func applyStylingSection(root *yaml.Node, key string, fields map[string]any) {
+func applyStylingSection(root *yaml.Node, key string, fields map[string]any) error {
 	if fields == nil {
-		return
+		return nil
 	}
 	section := getMappingValue(root, key)
 	if section == nil {
@@ -1605,14 +1737,19 @@ func applyStylingSection(root *yaml.Node, key string, fields map[string]any) {
 			removeMappingKey(section, k)
 			continue
 		}
-		setMappingKey(section, k, valueNode(v))
+		value := valueNode(v)
+		if err := sanitizeEditorValue(k, getMappingValue(section, k), value); err != nil {
+			return err
+		}
+		setMappingKey(section, k, value)
 	}
 	if len(section.Content) == 0 {
 		removeMappingKey(root, key)
 	}
+	return nil
 }
 
-func applyThemePreset(root *yaml.Node, key string, fields map[string]any) {
+func applyThemePreset(root *yaml.Node, key string, fields map[string]any) error {
 	theme := getMappingValue(root, "theme")
 	if theme == nil {
 		theme = newMappingNode()
@@ -1625,6 +1762,9 @@ func applyThemePreset(root *yaml.Node, key string, fields map[string]any) {
 	}
 	preset := getMappingValue(presets, key)
 	if preset == nil {
+		if err := rejectVariableKey(key); err != nil {
+			return err
+		}
 		preset = newMappingNode()
 		setMappingKey(presets, key, preset)
 	}
@@ -1634,8 +1774,13 @@ func applyThemePreset(root *yaml.Node, key string, fields map[string]any) {
 			removeMappingKey(preset, k)
 			continue
 		}
-		setMappingKey(preset, k, valueNode(v))
+		value := valueNode(v)
+		if err := sanitizeEditorValue(k, getMappingValue(preset, k), value); err != nil {
+			return err
+		}
+		setMappingKey(preset, k, value)
 	}
+	return nil
 }
 
 func removeThemePreset(root *yaml.Node, key string) {
@@ -1878,6 +2023,66 @@ func insertNode(nodes []*yaml.Node, index int, node *yaml.Node) []*yaml.Node {
 	copy(nodes[index+1:], nodes[index:])
 	nodes[index] = node
 	return nodes
+}
+
+// Nested widgets are copied out of their includes and lose their api-id, so the copy shares no file or id with the original.
+func cloneWidget(slot widgetSlot, dstDir string, docs *editorDocs) *yaml.Node {
+	c := cloneNode(slot.node)
+	removeMappingKey(c, "api-id")
+	rebaseIncludes(c, filepath.Dir(slot.ownerPath), dstDir)
+
+	if widgets := getMappingValue(slot.node, "widgets"); widgets != nil {
+		if widgets.Kind == yaml.AliasNode {
+			widgets = widgets.Alias
+		}
+		inner := sequenceNode()
+		for _, child := range expandWidgetSlots(widgets, slot.ownerPath, docs, 0) {
+			inner.Content = append(inner.Content, cloneWidget(child, dstDir, docs))
+		}
+		setMappingKey(c, "widgets", inner)
+	}
+	return c
+}
+
+// Aliases are expanded and anchors dropped, so the copy never depends on or redefines an anchor of the original.
+func cloneNode(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		return cloneNode(n.Alias)
+	}
+	c := *n
+	c.Anchor = ""
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		c.Content[i] = cloneNode(child)
+	}
+	return &c
+}
+
+// Includes resolve against the file holding them, so relative targets are rewritten when a node lands in another directory.
+func rebaseIncludes(n *yaml.Node, fromDir, toDir string) {
+	if fromDir == toDir || n == nil {
+		return
+	}
+	rebase := func(v *yaml.Node) {
+		target := strings.TrimSpace(v.Value)
+		if target == "" || filepath.IsAbs(target) {
+			return
+		}
+		if rel, err := filepath.Rel(toDir, filepath.Join(fromDir, target)); err == nil {
+			v.Value = filepath.ToSlash(rel)
+		}
+	}
+
+	if n.Kind == yaml.ScalarNode && isIncludeTag(n.Tag) {
+		rebase(n)
+	}
+	for i, child := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 1 && isIncludeKeyNode(n.Content[i-1]) && child.Kind == yaml.ScalarNode {
+			rebase(child)
+			continue
+		}
+		rebaseIncludes(child, fromDir, toDir)
+	}
 }
 
 func removeNode(nodes []*yaml.Node, index int) []*yaml.Node {
